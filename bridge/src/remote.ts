@@ -98,7 +98,8 @@ export async function discoverEndpoints(host: string, port: number, ts: Tailscal
       console.warn("[tailscale] Tailscale não está rodando/logado neste PC.");
     }
   }
-  if (!localOnly) for (const ip of lanAddresses()) eps.push({ kind: "lan", url: `ws://${ip}:${port}`, label: `Rede local (${ip})` });
+  if (!localOnly)
+    for (const ip of lanAddresses()) eps.push({ kind: "lan", url: `ws://${ip}:${port}`, label: `Rede local (${ip})` });
   eps.push({ kind: "local", url: `ws://127.0.0.1:${port}`, label: "Somente este PC" });
   return eps;
 }

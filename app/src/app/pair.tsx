@@ -47,7 +47,7 @@ export default function Pair() {
   const fromLink = (text: string) => {
     const parsed = parsePairingLink(text);
     if (!parsed) {
-      Alert.alert("Link inválido", "Cole o link agentrelay://pair?... que o bridge mostra no terminal.");
+      Alert.alert("Link inválido", "Cole o link agentrelay://pair?... que o agentrelay mostra no terminal.");
       return;
     }
     finish(parsed);
@@ -78,7 +78,7 @@ export default function Pair() {
           }}
         />
         <View style={styles.scanFooter}>
-          <Text style={styles.scanText}>Aponte para o QR code mostrado pelo bridge no terminal</Text>
+          <Text style={styles.scanText}>Aponte para o QR code mostrado pelo agentrelay no terminal</Text>
           <Button title="Cancelar" kind="secondary" onPress={() => setScanning(false)} />
         </View>
       </View>
@@ -88,8 +88,8 @@ export default function Pair() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: 16, gap: 8 }} keyboardShouldPersistTaps="handled">
       <Text style={styles.p}>
-        No PC, rode o bridge (<Text style={styles.code}>npm start</Text> na pasta <Text style={styles.code}>bridge</Text>). Ele mostra um QR
-        code e um link de pareamento.
+        No PC, rode <Text style={styles.code}>agentrelay</Text> (instale com{" "}
+        <Text style={styles.code}>npm install -g agentrelay</Text>). Ele mostra um QR code e um link de pareamento.
       </Text>
       <Button title="📷 Ler QR code" onPress={startScan} />
 
@@ -127,7 +127,7 @@ export default function Pair() {
         style={styles.input}
         value={manualToken}
         onChangeText={setManualToken}
-        placeholder="Token (está no config.json do bridge)"
+        placeholder="Token (em ~/.agentrelay/config.json)"
         placeholderTextColor={colors.muted}
         autoCapitalize="none"
         autoCorrect={false}

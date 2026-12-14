@@ -25,7 +25,7 @@ export default function Home() {
   if (ready && hosts.length === 0) {
     return (
       <View style={styles.screen}>
-        <Empty title="Nenhum PC pareado ainda. Rode o bridge no seu PC (npm start na pasta bridge) e leia o QR code que ele mostra.">
+        <Empty title="Nenhum PC pareado ainda. No PC, instale com 'npm install -g agentrelay', rode 'agentrelay' e leia o QR code que ele mostra.">
           <Button title="Parear um PC" onPress={() => router.push("/pair")} />
         </Empty>
       </View>
