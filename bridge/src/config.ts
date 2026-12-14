@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { TailscaleOptions } from "./remote.js";
@@ -88,25 +88,55 @@ export function saveConfig(cfg: BridgeConfig) {
   }
 }
 
+/** Exclusão entre processos (start e pair simultâneos) por um arquivo .lock criado com O_EXCL. */
+function withConfigLock<T>(fn: () => T): T {
+  const lock = CONFIG_PATH + ".lock";
+  mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      // Lock abandonado por um processo que morreu: descarta depois de 10s.
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true });
+      } catch {
+        /* sumiu entre as chamadas */
+      }
+      if (Date.now() > deadline) throw new Error(`Config travado por outro processo: ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
 /**
  * Grava o config só se o arquivo não existe ou existe, é válido e ainda não tem token (primeiro uso).
  * Um arquivo ilegível (ex.: outra operação no meio da gravação) nunca é sobrescrito aqui.
  * Devolve o token em vigor: o salvo no arquivo, se outro processo já gravou um.
  */
 export function persistTokenIfNew(cfg: BridgeConfig): string {
-  if (!existsSync(CONFIG_PATH)) {
+  return withConfigLock(() => {
+    if (!existsSync(CONFIG_PATH)) {
+      saveConfig(cfg);
+      return cfg.token;
+    }
+    let stored: { token?: string };
+    try {
+      stored = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    } catch {
+      return cfg.token;
+    }
+    if (stored.token) return stored.token;
     saveConfig(cfg);
     return cfg.token;
-  }
-  let stored: { token?: string };
-  try {
-    stored = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-  } catch {
-    return cfg.token;
-  }
-  if (stored.token) return stored.token;
-  saveConfig(cfg);
-  return cfg.token;
+  });
 }
 
 export function rotateToken(cfg: BridgeConfig) {
