@@ -1,5 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { TailscaleOptions } from "./remote.js";
@@ -77,15 +89,20 @@ export function loadConfig(): BridgeConfig {
 
 export function saveConfig(cfg: BridgeConfig) {
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
-  // Abre, restringe a 0600 (também se o arquivo já existia) e só então grava o token.
-  const fd = openSync(CONFIG_PATH, "w", 0o600);
+  // Grava num temporário 0600 e troca com rename (atômico): uma interrupção nunca deixa o config truncado.
+  const tmp = `${CONFIG_PATH}.${process.pid}.tmp`;
+  const fd = openSync(tmp, "w", 0o600);
   try {
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
-    // writeFileSync com fd grava tudo (em laço) e lança erro em gravação incompleta.
     writeFileSync(fd, JSON.stringify(cfg, null, 2) + "\n", "utf8");
-  } finally {
+    fsyncSync(fd);
+  } catch (e) {
     closeSync(fd);
+    rmSync(tmp, { force: true });
+    throw e;
   }
+  closeSync(fd);
+  renameSync(tmp, CONFIG_PATH);
 }
 
 /** Exclusão entre processos (start e pair simultâneos) por um arquivo .lock criado com O_EXCL. */
