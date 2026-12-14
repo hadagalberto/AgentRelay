@@ -220,9 +220,10 @@ async function setup() {
   // 2. Acesso remoto
   console.log(c.bold("\n2. Acesso remoto"));
   const ts = await tailscaleStatus();
-  if (ts?.Self) {
+  if (ts?.Self && cfg.tailscale.enabled === false) {
+    console.log(c.yellow("   Tailscale desativado no config (tailscale.enabled = false); mantendo assim."));
+  } else if (ts?.Self) {
     console.log(`   Tailscale ligado: ${c.green(ts.Self.DNSName?.replace(/\.$/, "") ?? "ok")}`);
-    cfg.tailscale.enabled = "auto";
     cfg.tailscale.serve = await confirm(
       "   Usar HTTPS pela tailnet (tailscale serve)? Precisa do HTTPS ligado na tailnet",
       cfg.tailscale.serve,
@@ -343,7 +344,7 @@ async function start() {
     return setup();
   }
   const cfg = loadConfig();
-  persistTokenIfNew(cfg);
+  cfg.token = persistTokenIfNew(cfg);
   applyServerFlags(cfg);
   if (!cfg.accounts.length) console.log(c.yellow("Nenhuma conta configurada. Rode: agentrelay setup"));
   startServer(cfg);
@@ -351,7 +352,7 @@ async function start() {
 
 async function pair() {
   const cfg = loadConfig();
-  persistTokenIfNew(cfg);
+  cfg.token = persistTokenIfNew(cfg);
   if (flags.rotate) {
     // Salva só o token novo: --host/--port valem apenas para o QR, nunca viram configuração.
     rotateToken(cfg);
@@ -405,7 +406,7 @@ async function main() {
   const [cmd, sub] = pos;
   switch (cmd) {
     case undefined:
-      return configExists() ? start() : setup();
+      return start();
     case "setup":
       return setup();
     case "start":

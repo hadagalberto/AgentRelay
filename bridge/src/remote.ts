@@ -76,11 +76,14 @@ export async function tailscaleServeActive(port: number): Promise<boolean> {
   }
 }
 
-type ServeStatus = { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }> };
+type ServeWeb = Record<string, { Handlers?: Record<string, { Proxy?: string }> }>;
+type ServeStatus = { Web?: ServeWeb; Foreground?: Record<string, { Web?: ServeWeb }> };
 
 export function serveRoutesWs(status: ServeStatus, port: number): boolean {
   const target = new RegExp(`^(https?://)?(127\\.0\\.0\\.1|localhost):${port}/?$`);
-  for (const [hostPort, web] of Object.entries(status.Web ?? {})) {
+  // Rotas de `serve --bg` ficam em Web; as de um `serve` em primeiro plano ficam em Foreground[sessão].Web.
+  const webs = [status.Web ?? {}, ...Object.values(status.Foreground ?? {}).map((f) => f.Web ?? {})];
+  for (const [hostPort, web] of webs.flatMap((w) => Object.entries(w))) {
     if (!hostPort.endsWith(":443")) continue;
     const prefixes = Object.keys(web.Handlers ?? {})
       .filter((p) => p === "/" || p === "/ws" || p === "/ws/")

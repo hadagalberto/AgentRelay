@@ -91,16 +91,22 @@ export function saveConfig(cfg: BridgeConfig) {
 /**
  * Grava o config só se o arquivo não existe ou existe, é válido e ainda não tem token (primeiro uso).
  * Um arquivo ilegível (ex.: outra operação no meio da gravação) nunca é sobrescrito aqui.
+ * Devolve o token em vigor: o salvo no arquivo, se outro processo já gravou um.
  */
-export function persistTokenIfNew(cfg: BridgeConfig) {
-  if (!existsSync(CONFIG_PATH)) return saveConfig(cfg);
+export function persistTokenIfNew(cfg: BridgeConfig): string {
+  if (!existsSync(CONFIG_PATH)) {
+    saveConfig(cfg);
+    return cfg.token;
+  }
   let stored: { token?: string };
   try {
     stored = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
   } catch {
-    return;
+    return cfg.token;
   }
-  if (!stored.token) saveConfig(cfg);
+  if (stored.token) return stored.token;
+  saveConfig(cfg);
+  return cfg.token;
 }
 
 export function rotateToken(cfg: BridgeConfig) {

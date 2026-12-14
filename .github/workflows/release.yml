@@ -24,7 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Manual e push nunca se cancelam entre si (um build manual não interrompe a publicação de uma tag).
+  group: release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -198,6 +199,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           TGZ="$(ls dist/agentrelay-*.tgz)"
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$TGZ")"
@@ -214,7 +216,13 @@ jobs:
           EOF
           # Se o release já existe (workflow repetido), só reenvia os arquivos.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            if [ "$HAS_KEY" = true ]; then
+              gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            else
+              # Sem a chave oficial, não substitui um APK já publicado por um assinado com a chave de debug.
+              echo "::warning::Keystore indisponível; mantendo o APK já publicado e reenviando só o CLI."
+              gh release upload "$GITHUB_REF_NAME" dist/*.tgz --clobber
+            fi
           else
             gh release create "$GITHUB_REF_NAME" dist/* \
               --title "AgentRelay $GITHUB_REF_NAME" \
