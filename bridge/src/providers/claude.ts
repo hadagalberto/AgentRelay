@@ -1,0 +1,335 @@
+import {
+  getSessionMessages,
+  listSessions,
+  query,
+  type PermissionResult,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type {
+  AccountConfig,
+  AgentProvider,
+  ChatEvent,
+  HistoryItem,
+  LiveRun,
+  PermissionMode,
+  Question,
+  SessionSink,
+  StartParams,
+} from "../types.js";
+
+/** Variáveis que fariam o CLI usar API key em vez do login da assinatura. */
+const AUTH_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+/** Variáveis de uma sessão do Claude Code que não devem vazar para as filhas. */
+const NESTED_ENV = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"];
+
+export function claudeEnv(account: AccountConfig): Record<string, string> {
+  const strip = account.useApiKey ? NESTED_ENV : [...NESTED_ENV, ...AUTH_ENV];
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !strip.includes(k)) env[k] = v;
+  if (account.profileDir) env.CLAUDE_CONFIG_DIR = account.profileDir;
+  else delete env.CLAUDE_CONFIG_DIR;
+  return env;
+}
+
+export function claudeProfileDir(account: AccountConfig): string {
+  return account.profileDir ?? join(homedir(), ".claude");
+}
+
+// listSessions/getSessionMessages leem CLAUDE_CONFIG_DIR do process.env.
+// Serializamos as leituras para trocar a variável com segurança.
+let envLock: Promise<unknown> = Promise.resolve();
+function withAccountEnv<T>(account: AccountConfig, fn: () => Promise<T>): Promise<T> {
+  const run = envLock.then(async () => {
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    if (account.profileDir) process.env.CLAUDE_CONFIG_DIR = account.profileDir;
+    else delete process.env.CLAUDE_CONFIG_DIR;
+    try {
+      return await fn();
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  });
+  envLock = run.catch(() => undefined);
+  return run;
+}
+
+function truncate(s: string, n: number) {
+  return s.length > n ? s.slice(0, n) + "…" : s;
+}
+
+function stringifyInput(input: unknown, max = 8000) {
+  try {
+    return truncate(JSON.stringify(input, null, 2), max);
+  } catch {
+    return String(input);
+  }
+}
+
+/** Resumo legível de uma chamada de ferramenta para listas e notificações. */
+export function summarizeTool(name: string, input: Record<string, unknown>): string {
+  const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : undefined);
+  switch (name) {
+    case "Bash":
+      return `$ ${truncate(s("command") ?? "", 200)}`;
+    case "Read":
+    case "Write":
+    case "Edit":
+    case "MultiEdit":
+    case "NotebookEdit":
+      return `${name} ${s("file_path") ?? s("notebook_path") ?? ""}`;
+    case "Glob":
+    case "Grep":
+      return `${name} ${s("pattern") ?? ""}`;
+    case "WebFetch":
+      return `WebFetch ${s("url") ?? ""}`;
+    case "WebSearch":
+      return `WebSearch ${s("query") ?? ""}`;
+    case "Task":
+    case "Agent":
+      return `${name}: ${s("description") ?? ""}`;
+    case "AskUserQuestion": {
+      const qs = (input.questions as { question: string }[] | undefined) ?? [];
+      return qs.map((q) => q.question).join(" / ");
+    }
+    case "ExitPlanMode":
+      return "Plano pronto para aprovação";
+    default:
+      return name;
+  }
+}
+
+function contentToText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content))
+    return content
+      .map((b: any) => (b?.type === "text" ? b.text : b?.type === "image" ? "[imagem]" : ""))
+      .filter(Boolean)
+      .join("\n");
+  return "";
+}
+
+type EventOut = Omit<ChatEvent, "id" | "ts">;
+
+/** Converte uma mensagem do SDK/transcrição em eventos de chat. */
+export function normalizeMessage(msg: any): EventOut[] {
+  const out: EventOut[] = [];
+  if (msg.type === "assistant") {
+    for (const b of msg.message?.content ?? []) {
+      if (b.type === "text" && b.text?.trim()) out.push({ kind: "assistant", text: b.text });
+      else if (b.type === "thinking" && b.thinking?.trim()) out.push({ kind: "thinking", text: b.thinking });
+      else if (b.type === "tool_use")
+        out.push({
+          kind: "tool_use",
+          toolName: b.name,
+          toolUseId: b.id,
+          text: summarizeTool(b.name, b.input ?? {}),
+          input: stringifyInput(b.input),
+        });
+    }
+  } else if (msg.type === "user") {
+    const content = msg.message?.content;
+    if (typeof content === "string") {
+      if (!msg.isSynthetic && !content.startsWith("<")) out.push({ kind: "user", text: content });
+    } else if (Array.isArray(content)) {
+      for (const b of content) {
+        if (b.type === "tool_result")
+          out.push({
+            kind: "tool_result",
+            toolUseId: b.tool_use_id,
+            isError: !!b.is_error,
+            text: truncate(contentToText(b.content), 4000),
+          });
+        else if (b.type === "text" && !msg.isSynthetic && !String(b.text).startsWith("<"))
+          out.push({ kind: "user", text: b.text });
+      }
+    }
+  } else if (msg.type === "result") {
+    out.push({
+      kind: "result",
+      isError: !!msg.is_error,
+      text: msg.subtype === "success" ? "Turno concluído" : `Turno terminou: ${msg.subtype}`,
+      costUsd: msg.total_cost_usd,
+      durationMs: msg.duration_ms,
+    });
+  }
+  return out;
+}
+
+/** Fila assíncrona que alimenta o modo "streaming input" do SDK. */
+class InputQueue implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private waiters: ((r: IteratorResult<SDKUserMessage>) => void)[] = [];
+  private done = false;
+
+  push(text: string) {
+    const msg: SDKUserMessage = {
+      type: "user",
+      message: { role: "user", content: text },
+      parent_tool_use_id: null,
+    } as SDKUserMessage;
+    const w = this.waiters.shift();
+    if (w) w({ value: msg, done: false });
+    else this.items.push(msg);
+  }
+
+  end() {
+    this.done = true;
+    for (const w of this.waiters.splice(0)) w({ value: undefined as any, done: true });
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    return {
+      next: () => {
+        const item = this.items.shift();
+        if (item) return Promise.resolve({ value: item, done: false });
+        if (this.done) return Promise.resolve({ value: undefined as any, done: true });
+        return new Promise((r) => this.waiters.push(r));
+      },
+    };
+  }
+}
+
+export class ClaudeProvider implements AgentProvider {
+  readonly kind = "claude";
+
+  async listHistory(account: AccountConfig, limit: number): Promise<HistoryItem[]> {
+    const sessions = await withAccountEnv(account, () => listSessions({ limit }));
+    return sessions
+      .map((s) => ({
+        nativeId: s.sessionId,
+        accountId: account.id,
+        title: s.customTitle || s.summary || s.firstPrompt || s.sessionId,
+        cwd: s.cwd,
+        gitBranch: s.gitBranch,
+        updatedAt: s.lastModified,
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async loadTranscript(account: AccountConfig, nativeId: string): Promise<ChatEvent[]> {
+    const msgs = await withAccountEnv(account, () => getSessionMessages(nativeId));
+    const out: ChatEvent[] = [];
+    let i = 0;
+    for (const m of msgs) {
+      if (m.parent_tool_use_id) continue; // ignora detalhes de subagentes
+      for (const ev of normalizeMessage(m)) out.push({ ...ev, id: `h${i++}`, ts: 0 });
+    }
+    return out;
+  }
+
+  start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun {
+    const input = new InputQueue();
+    if (params.prompt) input.push(params.prompt);
+    const abort = new AbortController();
+
+    const q: Query = query({
+      prompt: input,
+      options: {
+        cwd: params.cwd,
+        env: claudeEnv(account),
+        resume: params.resumeNativeId,
+        model: params.model ?? account.defaultModel,
+        permissionMode: params.permissionMode,
+        abortController: abort,
+        // Carrega CLAUDE.md, settings e MCPs do usuário/projeto, como no terminal.
+        settingSources: ["user", "project", "local"],
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        canUseTool: async (toolName, toolInput, opts): Promise<PermissionResult> => {
+          let questions: Question[] | undefined;
+          if (toolName === "AskUserQuestion" && Array.isArray(toolInput.questions)) {
+            questions = (toolInput.questions as any[]).map((q) => ({
+              question: q.question,
+              header: q.header,
+              multiSelect: !!q.multiSelect,
+              options: (q.options ?? []).map((o: any) => ({ label: o.label, description: o.description })),
+            }));
+          }
+          const decision = await sink.requestPermission(
+            {
+              toolName,
+              summary: summarizeTool(toolName, toolInput),
+              input: stringifyInput(toolInput, 20000),
+              questions,
+              canAlwaysAllow: !!opts.suggestions?.length,
+            },
+            opts.signal,
+          );
+          if (!decision.allow)
+            return { behavior: "deny", message: decision.message || "O usuário negou pelo app AgentRelay." };
+          const updatedInput = decision.answers ? { ...toolInput, answers: decision.answers } : undefined;
+          return {
+            behavior: "allow",
+            updatedInput,
+            updatedPermissions: decision.always ? opts.suggestions : undefined,
+          };
+        },
+      },
+    });
+
+    (async () => {
+      sink.status("starting");
+      try {
+        for await (const msg of q as AsyncIterable<SDKMessage>) {
+          const m = msg as any;
+          if (m.session_id) sink.nativeId(m.session_id);
+          if (m.type === "system" && m.subtype === "init") {
+            if (m.model) sink.model(m.model);
+            sink.status(params.prompt ? "running" : "idle");
+            continue;
+          }
+          if (m.type === "system" && m.subtype === "api_retry") {
+            sink.event({ kind: "system", text: "Erro temporário da API, tentando de novo…" });
+            continue;
+          }
+          if (m.parent_tool_use_id) continue; // mensagens internas de subagentes
+          if (m.type === "user" || m.type === "assistant") {
+            if (m.type === "assistant") sink.status("running");
+            if (m.type === "user" && !m.isReplay) {
+              // O eco da mensagem do usuário já foi emitido pelo hub; mostramos só tool_results.
+              for (const ev of normalizeMessage(m)) if (ev.kind !== "user") sink.event(ev);
+              continue;
+            }
+          }
+          if (m.type === "result") {
+            if (typeof m.total_cost_usd === "number") sink.cost(m.total_cost_usd);
+            if (m.is_error && m.errors?.length) sink.event({ kind: "error", text: m.errors.join("\n") });
+            sink.status("idle");
+          }
+          for (const ev of normalizeMessage(m)) sink.event(ev);
+        }
+        sink.status("closed");
+      } catch (err: any) {
+        if (abort.signal.aborted) sink.status("closed");
+        else {
+          sink.event({ kind: "error", text: String(err?.message ?? err) });
+          sink.status("error");
+        }
+      }
+    })();
+
+    return {
+      send: (text) => {
+        input.push(text);
+        sink.status("running");
+      },
+      interrupt: async () => {
+        await q.interrupt();
+      },
+      setPermissionMode: async (mode: PermissionMode) => {
+        await q.setPermissionMode(mode);
+      },
+      setModel: async (model: string) => {
+        await q.setModel(model);
+      },
+      close: () => {
+        input.end();
+        abort.abort();
+      },
+    };
+  }
+}

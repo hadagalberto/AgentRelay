@@ -1,0 +1,26 @@
+{
+  "host": "0.0.0.0",
+  "port": 8787,
+  "token": "",
+  "accounts": [
+    {
+      "id": "pessoal",
+      "name": "Claude Pessoal",
+      "provider": "claude",
+      "color": "#D97757"
+    },
+    {
+      "id": "trabalho",
+      "name": "Claude Trabalho",
+      "provider": "claude",
+      "profileDir": "~/.claude-trabalho",
+      "color": "#5B9BF0"
+    }
+  ],
+  "projects": [
+    { "name": "repos", "path": "E:\\source\\repos" }
+  ],
+  "defaultPermissionMode": "default",
+  "maxEventsPerSession": 2000,
+  "tailscale": { "enabled": "auto", "serve": false }
+}

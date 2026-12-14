@@ -1,0 +1,155 @@
+// Tipos compartilhados entre o hub, os providers e o protocolo WebSocket.
+// O app Android só conhece estes formatos normalizados, então um provider novo
+// (Codex, opencode...) só precisa traduzir o que o CLI dele emite para cá.
+
+export type ProviderKind = "claude" | "codex" | "opencode" | (string & {});
+
+export interface AccountConfig {
+  /** Identificador curto e estável, ex.: "pessoal", "trabalho". */
+  id: string;
+  /** Nome exibido no app. */
+  name: string;
+  /** Qual CLI/agente esta conta usa. */
+  provider: ProviderKind;
+  /**
+   * Pasta de perfil da conta. Para o Claude é o CLAUDE_CONFIG_DIR
+   * (vazio/omitido = ~/.claude padrão). Para o Codex seria o CODEX_HOME.
+   */
+  profileDir?: string;
+  /** Cor (hex) para identificar a conta no app. */
+  color?: string;
+  /** Modelo padrão para novas sessões desta conta. */
+  defaultModel?: string;
+  /**
+   * Mantém ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN do ambiente (cobrança por API).
+   * Padrão false: as variáveis são removidas para usar o login da assinatura.
+   */
+  useApiKey?: boolean;
+}
+
+export interface ProjectConfig {
+  name: string;
+  path: string;
+}
+
+export type SessionStatus =
+  | "starting"
+  | "running"
+  | "waiting_input" // aguardando permissão/pergunta
+  | "idle" // turno terminou, aguardando nova mensagem
+  | "error"
+  | "closed";
+
+export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions" | "auto" | "dontAsk";
+
+/** Evento de conversa já normalizado para exibição. */
+export interface ChatEvent {
+  id: string;
+  ts: number;
+  kind: "user" | "assistant" | "thinking" | "tool_use" | "tool_result" | "result" | "system" | "error";
+  text?: string;
+  toolName?: string;
+  toolUseId?: string;
+  /** Entrada da ferramenta em JSON (resumida). */
+  input?: string;
+  isError?: boolean;
+  costUsd?: number;
+  durationMs?: number;
+}
+
+export interface Question {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
+}
+
+export interface PermissionRequest {
+  requestId: string;
+  sessionId: string;
+  toolName: string;
+  /** Texto curto para notificação/lista. */
+  summary: string;
+  /** Entrada completa em JSON (pode ser grande). */
+  input: string;
+  /** Quando a ferramenta é uma pergunta ao usuário (AskUserQuestion). */
+  questions?: Question[];
+  canAlwaysAllow: boolean;
+  createdAt: number;
+}
+
+export interface PermissionDecision {
+  allow: boolean;
+  /** Aplica a sugestão "sempre permitir" nesta sessão. */
+  always?: boolean;
+  /** Motivo da negação, enviado ao agente. */
+  message?: string;
+  /** Respostas para AskUserQuestion: pergunta -> resposta. */
+  answers?: Record<string, string>;
+}
+
+export interface SessionInfo {
+  id: string;
+  accountId: string;
+  provider: ProviderKind;
+  /** ID nativo da sessão no CLI (ex.: UUID do Claude Code), quando conhecido. */
+  nativeId?: string;
+  title: string;
+  cwd: string;
+  model?: string;
+  permissionMode?: PermissionMode;
+  status: SessionStatus;
+  createdAt: number;
+  updatedAt: number;
+  lastText?: string;
+  pendingPermissions: PermissionRequest[];
+  costUsd: number;
+}
+
+/** Sessão antiga encontrada no disco (CLI, Desktop, ou outra ferramenta). */
+export interface HistoryItem {
+  nativeId: string;
+  accountId: string;
+  title: string;
+  cwd?: string;
+  gitBranch?: string;
+  updatedAt: number;
+}
+
+export interface StartParams {
+  cwd: string;
+  prompt?: string;
+  resumeNativeId?: string;
+  model?: string;
+  permissionMode?: PermissionMode;
+}
+
+/** Para onde a execução de um provider manda o que acontece. */
+export interface SessionSink {
+  event(ev: Omit<ChatEvent, "id" | "ts"> & { ts?: number }): void;
+  nativeId(id: string): void;
+  model(model: string): void;
+  status(status: SessionStatus): void;
+  cost(totalUsd: number): void;
+  requestPermission(req: Omit<PermissionRequest, "requestId" | "sessionId" | "createdAt">, signal: AbortSignal): Promise<PermissionDecision>;
+}
+
+/** Uma sessão viva controlada pelo provider. */
+export interface LiveRun {
+  send(text: string): void;
+  interrupt(): Promise<void>;
+  setPermissionMode?(mode: PermissionMode): Promise<void>;
+  setModel?(model: string): Promise<void>;
+  close(): void;
+}
+
+/** Contrato que cada CLI (Claude Code, Codex, opencode...) implementa. */
+export interface AgentProvider {
+  readonly kind: ProviderKind;
+  /** Sessões existentes no disco da conta, mais recentes primeiro. */
+  listHistory(account: AccountConfig, limit: number): Promise<HistoryItem[]>;
+  /** Transcrição de uma sessão antiga, para mostrar antes de retomar. */
+  loadTranscript(account: AccountConfig, nativeId: string): Promise<ChatEvent[]>;
+  /** Inicia (ou retoma) uma sessão viva. */
+  start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun;
+}

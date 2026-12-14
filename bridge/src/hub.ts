@@ -1,0 +1,273 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { existsSync, statSync } from "node:fs";
+import type { BridgeConfig } from "./config.js";
+import type {
+  AccountConfig,
+  AgentProvider,
+  ChatEvent,
+  HistoryItem,
+  LiveRun,
+  PermissionDecision,
+  PermissionMode,
+  PermissionRequest,
+  SessionInfo,
+  StartParams,
+} from "./types.js";
+
+interface LiveSession {
+  info: SessionInfo;
+  events: ChatEvent[];
+  run?: LiveRun;
+  pending: Map<string, { req: PermissionRequest; resolve: (d: PermissionDecision) => void }>;
+}
+
+/** Eventos emitidos para o servidor WebSocket repassar aos apps conectados. */
+export interface HubEvents {
+  session: (info: SessionInfo) => void;
+  removed: (sessionId: string) => void;
+  event: (sessionId: string, ev: ChatEvent) => void;
+  permission: (req: PermissionRequest, info: SessionInfo) => void;
+}
+
+export class Hub extends EventEmitter {
+  private sessions = new Map<string, LiveSession>();
+  private seq = 0;
+
+  constructor(
+    private cfg: BridgeConfig,
+    private providers: Map<string, AgentProvider>,
+  ) {
+    super();
+  }
+
+  override on<K extends keyof HubEvents>(e: K, l: HubEvents[K]): this {
+    return super.on(e, l);
+  }
+
+  accounts() {
+    return this.cfg.accounts.map((a) => ({
+      id: a.id,
+      name: a.name,
+      provider: a.provider,
+      color: a.color,
+      available: this.providers.has(a.provider),
+    }));
+  }
+
+  projects() {
+    return this.cfg.projects;
+  }
+
+  list(): SessionInfo[] {
+    return [...this.sessions.values()].map((s) => s.info).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  get(sessionId: string) {
+    const s = this.sessions.get(sessionId);
+    if (!s) throw new Error("Sessão não encontrada");
+    return s;
+  }
+
+  /** Estado da sessão e os eventos com id maior que `afterId` (0 = todos). */
+  snapshot(sessionId: string, afterId = 0) {
+    const s = this.get(sessionId);
+    return { info: s.info, events: afterId ? s.events.filter((e) => Number(e.id) > afterId) : s.events };
+  }
+
+  private account(id: string): AccountConfig {
+    const a = this.cfg.accounts.find((x) => x.id === id);
+    if (!a) throw new Error(`Conta desconhecida: ${id}`);
+    return a;
+  }
+
+  private provider(a: AccountConfig): AgentProvider {
+    const p = this.providers.get(a.provider);
+    if (!p) throw new Error(`Provider "${a.provider}" ainda não suportado pelo bridge`);
+    return p;
+  }
+
+  async history(accountId: string | undefined, limit: number): Promise<HistoryItem[]> {
+    const accounts = accountId ? [this.account(accountId)] : this.cfg.accounts;
+    const all = await Promise.all(
+      accounts
+        .filter((a) => this.providers.has(a.provider))
+        .map((a) => this.provider(a).listHistory(a, limit).catch(() => [] as HistoryItem[])),
+    );
+    const live = new Set(this.list().map((s) => `${s.accountId}:${s.nativeId}`));
+    return all
+      .flat()
+      .filter((h) => !live.has(`${h.accountId}:${h.nativeId}`))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, limit);
+  }
+
+  async transcript(accountId: string, nativeId: string) {
+    const a = this.account(accountId);
+    return this.provider(a).loadTranscript(a, nativeId);
+  }
+
+  async create(
+    accountId: string,
+    params: StartParams & { title?: string },
+  ): Promise<SessionInfo> {
+    const account = this.account(accountId);
+    const provider = this.provider(account);
+    if (!existsSync(params.cwd) || !statSync(params.cwd).isDirectory())
+      throw new Error(`Pasta não existe no PC: ${params.cwd}`);
+
+    const now = Date.now();
+    const id = randomUUID();
+    const session: LiveSession = {
+      info: {
+        id,
+        accountId,
+        provider: account.provider,
+        nativeId: params.resumeNativeId,
+        title: params.title || (params.prompt ? params.prompt.slice(0, 80) : "Nova sessão"),
+        cwd: params.cwd,
+        model: params.model ?? account.defaultModel,
+        permissionMode: params.permissionMode ?? this.cfg.defaultPermissionMode,
+        status: "starting",
+        createdAt: now,
+        updatedAt: now,
+        pendingPermissions: [],
+        costUsd: 0,
+      },
+      events: [],
+      pending: new Map(),
+    };
+    this.sessions.set(id, session);
+
+    if (params.resumeNativeId) {
+      // Mostra o histórico antes das mensagens novas.
+      const old = await provider.loadTranscript(account, params.resumeNativeId).catch(() => []);
+      for (const ev of old) this.push(session, { ...ev, id: "", ts: 0 }, false);
+      this.push(session, { kind: "system", text: "Sessão retomada pelo AgentRelay" } as ChatEvent);
+    }
+    if (params.prompt) this.push(session, { kind: "user", text: params.prompt } as ChatEvent);
+
+    session.run = provider.start(
+      account,
+      { ...params, permissionMode: session.info.permissionMode },
+      {
+        event: (ev) => this.push(session, ev as ChatEvent),
+        nativeId: (nid) => {
+          if (session.info.nativeId !== nid) this.update(session, { nativeId: nid });
+        },
+        model: (m) => this.update(session, { model: m }),
+        cost: (c) => this.update(session, { costUsd: c }),
+        status: (st) => {
+          if (st === "idle" || st === "running" || st === "starting")
+            if (session.pending.size > 0) st = "waiting_input";
+          if (session.info.status !== st) this.update(session, { status: st });
+          if (st === "closed" || st === "error") this.rejectAll(session);
+        },
+        requestPermission: (r, signal) =>
+          new Promise<PermissionDecision>((resolve) => {
+            const req: PermissionRequest = {
+              ...r,
+              requestId: randomUUID(),
+              sessionId: id,
+              createdAt: Date.now(),
+            };
+            session.pending.set(req.requestId, { req, resolve });
+            signal.addEventListener("abort", () => {
+              if (session.pending.delete(req.requestId)) this.syncPending(session);
+              resolve({ allow: false, message: "cancelado" });
+            });
+            this.syncPending(session);
+            this.emit("permission", req, session.info);
+          }),
+      },
+    );
+    this.emit("session", session.info);
+    return session.info;
+  }
+
+  send(sessionId: string, text: string) {
+    const s = this.get(sessionId);
+    if (!s.run || s.info.status === "closed" || s.info.status === "error")
+      throw new Error("Sessão encerrada; retome pelo histórico.");
+    this.push(s, { kind: "user", text } as ChatEvent);
+    s.run.send(text);
+  }
+
+  async interrupt(sessionId: string) {
+    const s = this.get(sessionId);
+    this.rejectAll(s, "Interrompido pelo usuário");
+    await s.run?.interrupt();
+  }
+
+  async setPermissionMode(sessionId: string, mode: PermissionMode) {
+    const s = this.get(sessionId);
+    await s.run?.setPermissionMode?.(mode);
+    this.update(s, { permissionMode: mode });
+  }
+
+  async setModel(sessionId: string, model: string) {
+    const s = this.get(sessionId);
+    await s.run?.setModel?.(model);
+    this.update(s, { model });
+  }
+
+  respond(sessionId: string, requestId: string, decision: PermissionDecision) {
+    const s = this.get(sessionId);
+    const p = s.pending.get(requestId);
+    if (!p) throw new Error("Pedido já respondido ou expirado");
+    s.pending.delete(requestId);
+    p.resolve(decision);
+    const label = p.req.questions
+      ? `Respondido: ${Object.values(decision.answers ?? {}).join(", ") || "(sem resposta)"}`
+      : decision.allow
+        ? `Permitido: ${p.req.summary}${decision.always ? " (sempre)" : ""}`
+        : `Negado: ${p.req.summary}`;
+    this.push(s, { kind: "system", text: label } as ChatEvent);
+    this.syncPending(s);
+  }
+
+  close(sessionId: string) {
+    const s = this.get(sessionId);
+    this.sessions.delete(sessionId);
+    for (const p of s.pending.values()) p.resolve({ allow: false, message: "Sessão encerrada" });
+    s.pending.clear();
+    s.run?.close();
+    this.emit("removed", sessionId);
+  }
+
+  shutdown() {
+    for (const id of [...this.sessions.keys()]) this.close(id);
+  }
+
+  private rejectAll(s: LiveSession, message = "Sessão encerrada") {
+    for (const p of s.pending.values()) p.resolve({ allow: false, message });
+    s.pending.clear();
+    this.syncPending(s);
+  }
+
+  private syncPending(s: LiveSession) {
+    const pendingPermissions = [...s.pending.values()].map((p) => p.req);
+    let status = s.info.status;
+    if (pendingPermissions.length) status = "waiting_input";
+    else if (status === "waiting_input") status = "running";
+    this.update(s, { pendingPermissions, status });
+  }
+
+  private push(s: LiveSession, ev: ChatEvent, emit = true) {
+    if (this.sessions.get(s.info.id) !== s) return; // sessão já encerrada
+    const full: ChatEvent = { ...ev, id: String(++this.seq), ts: ev.ts || Date.now() };
+    s.events.push(full);
+    if (s.events.length > this.cfg.maxEventsPerSession) s.events.splice(0, s.events.length - this.cfg.maxEventsPerSession);
+    if (!emit) return;
+    this.emit("event", s.info.id, full);
+    if (full.kind === "assistant" || full.kind === "user" || full.kind === "tool_use") {
+      this.update(s, { lastText: (full.text ?? "").slice(0, 200) });
+    }
+  }
+
+  private update(s: LiveSession, patch: Partial<SessionInfo>) {
+    if (this.sessions.get(s.info.id) !== s) return; // sessão já encerrada
+    Object.assign(s.info, patch, { updatedAt: Date.now() });
+    this.emit("session", s.info);
+  }
+}
