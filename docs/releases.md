@@ -6,7 +6,7 @@ O workflow [`release.yml`](../.github/workflows/release.yml) compila o **APK And
 | - | - |
 | Pull request que mexe em `app/`, `bridge/` ou `scripts/` | Gera o APK e o `.tgz` do CLI como *artifacts* do run (aba Actions) |
 | Push de uma tag `v*` | Gera tudo e cria um **GitHub Release** com o APK e o `.tgz`; publica no npm se houver `NPM_TOKEN` |
-| Manual (Actions > Build e release > Run workflow) | Gera os artifacts |
+| Manual (Actions > Build e release > Run workflow) | Gera os artifacts (APK com a chave de debug), sem publicar nada, mesmo se você escolher uma tag |
 
 ## Publicar uma versão
 

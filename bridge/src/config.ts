@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { TailscaleOptions } from "./remote.js";
@@ -81,21 +81,26 @@ export function saveConfig(cfg: BridgeConfig) {
   const fd = openSync(CONFIG_PATH, "w", 0o600);
   try {
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
-    writeSync(fd, JSON.stringify(cfg, null, 2) + "\n", null, "utf8");
+    // writeFileSync com fd grava tudo (em laço) e lança erro em gravação incompleta.
+    writeFileSync(fd, JSON.stringify(cfg, null, 2) + "\n", "utf8");
   } finally {
     closeSync(fd);
   }
 }
 
-/** Grava o config só se ele ainda não tem token salvo (primeiro uso). */
+/**
+ * Grava o config só se o arquivo não existe ou existe, é válido e ainda não tem token (primeiro uso).
+ * Um arquivo ilegível (ex.: outra operação no meio da gravação) nunca é sobrescrito aqui.
+ */
 export function persistTokenIfNew(cfg: BridgeConfig) {
-  let saved = "";
+  if (!existsSync(CONFIG_PATH)) return saveConfig(cfg);
+  let stored: { token?: string };
   try {
-    saved = JSON.parse(readFileSync(CONFIG_PATH, "utf8")).token ?? "";
+    stored = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
   } catch {
-    /* ainda não existe */
+    return;
   }
-  if (!saved) saveConfig(cfg);
+  if (!stored.token) saveConfig(cfg);
 }
 
 export function rotateToken(cfg: BridgeConfig) {

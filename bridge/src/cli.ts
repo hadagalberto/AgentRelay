@@ -334,6 +334,11 @@ function applyServerFlags(cfg: BridgeConfig) {
 
 async function start() {
   if (!configExists()) {
+    const legacy = resolve("config.json");
+    if (existsSync(legacy) && legacy !== CONFIG_PATH) {
+      console.log(c.yellow(`Achei ${legacy} (formato da v0.1). Para usá-lo: agentrelay --config ${legacy}`));
+      console.log(c.yellow(`ou mova-o para ${CONFIG_PATH}. Interrompa (Ctrl+C) se não quiser um config novo.`));
+    }
     console.log(c.yellow("Nenhuma configuração encontrada. Vamos configurar primeiro."));
     return setup();
   }
@@ -347,15 +352,16 @@ async function start() {
 async function pair() {
   const cfg = loadConfig();
   persistTokenIfNew(cfg);
-  applyServerFlags(cfg);
   if (flags.rotate) {
+    // Salva só o token novo: --host/--port valem apenas para o QR, nunca viram configuração.
     rotateToken(cfg);
     saveConfig(cfg);
     console.log(c.yellow("Token trocado. Reinicie o AgentRelay e pareie o celular de novo."));
   }
+  applyServerFlags(cfg);
   const endpoints = await discoverEndpoints(cfg.host, cfg.port, { ...cfg.tailscale, serve: false });
-  // Só anuncia o HTTPS se o `tailscale serve` estiver mesmo apontando para esta porta.
-  if (cfg.tailscale.serve && (await tailscaleServeActive(cfg.port))) {
+  // Só anuncia o HTTPS se o Tailscale está habilitado e o `tailscale serve` leva /ws a esta porta.
+  if (cfg.tailscale.enabled !== false && cfg.tailscale.serve && (await tailscaleServeActive(cfg.port))) {
     const ts = await tailscaleStatus();
     const dns = ts?.Self?.DNSName?.replace(/\.$/, "");
     if (dns) endpoints.unshift({ kind: "tailscale-https", url: `wss://${dns}`, label: `Tailscale HTTPS (${dns})` });

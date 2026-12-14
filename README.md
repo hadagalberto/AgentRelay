@@ -61,6 +61,8 @@ Cada conta é uma pasta de perfil do Claude Code (`CLAUDE_CONFIG_DIR`). Contas n
 
 Fica em `~/.agentrelay/config.json` (troque com `--config` ou `AGENTRELAY_CONFIG`). O CLI cuida dela, mas dá para editar à mão; veja [`bridge/config.example.json`](bridge/config.example.json).
 
+> **Vindo da v0.1?** Ela lia `bridge/config.json`. Antes do primeiro `agentrelay`, mova esse arquivo para `~/.agentrelay/config.json` (ou rode com `--config bridge/config.json`), senão o setup cria um config novo com outro token e `host` 0.0.0.0. Para voltar à v0.1, aponte `AGENTRELAY_CONFIG` para o arquivo que está em uso.
+
 | Campo | O que faz |
 | - | - |
 | `accounts[].profileDir` | Pasta do perfil da conta (`CLAUDE_CONFIG_DIR`). Vazio = `~/.claude` |
