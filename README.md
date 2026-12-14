@@ -82,8 +82,9 @@ npx expo start
 ```
 
 - **Testar rápido:** instale o **Expo Go** no Android, leia o QR code do `expo start` e o app abre. No app, toque em **Parear um PC** e leia o QR code que o bridge mostrou no terminal.
-- **Gerar APK:** `npx eas-cli@latest build -p android --profile preview` (conta grátis da Expo) ou `npx expo run:android` com o Android SDK instalado.
-- **iOS:** o mesmo código roda no iPhone (`npx expo start` + Expo Go, ou `eas build -p ios`).
+- **Baixar o APK pronto:** cada versão publicada fica em [Releases](https://github.com/hadagalberto/AgentRelay/releases). O APK é compilado pelo GitHub Actions; veja [docs/android-release.md](docs/android-release.md).
+- **Compilar você mesmo:** `npm run android` (`expo run:android`) com o Android SDK instalado, ou `npx eas-cli@latest build -p android --profile preview` (conta grátis da Expo).
+- **iOS:** o mesmo código roda no iPhone com Expo Go (`npx expo start`). O build de iOS para distribuição fica para uma próxima versão.
 
 O link de pareamento (`agentrelay://pair?...`) também pode ser colado no app.
 
@@ -122,8 +123,10 @@ O app só conhece os eventos normalizados (`ChatEvent`, `PermissionRequest`), en
 ## Estrutura
 
 ```
-bridge/   servidor Node/TypeScript (Agent SDK + WebSocket + Tailscale)
-app/      app Expo/React Native (Android e iOS)
+bridge/             servidor Node/TypeScript (Agent SDK + WebSocket + Tailscale)
+app/                app Expo/React Native (Android e iOS)
+.github/workflows/  CI (typecheck/lint) e build/release do APK
+docs/               guias (release do Android)
 ```
 
 ## Licença
