@@ -90,8 +90,9 @@ export function loadConfig(): BridgeConfig {
 export function saveConfig(cfg: BridgeConfig) {
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
   // Grava num temporário 0600 e troca com rename (atômico): uma interrupção nunca deixa o config truncado.
-  const tmp = `${CONFIG_PATH}.${process.pid}.tmp`;
-  const fd = openSync(tmp, "w", 0o600);
+  // "wx" (O_EXCL) não segue symlink pré-criado; o sufixo aleatório evita colisão.
+  const tmp = `${CONFIG_PATH}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
   try {
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
     writeFileSync(fd, JSON.stringify(cfg, null, 2) + "\n", "utf8");
