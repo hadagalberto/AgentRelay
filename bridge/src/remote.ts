@@ -62,6 +62,16 @@ export async function tailscaleServe(port: number): Promise<boolean> {
   }
 }
 
+/** O `tailscale serve` está ativo e encaminhando para 127.0.0.1:<port>? */
+export async function tailscaleServeActive(port: number): Promise<boolean> {
+  try {
+    const { stdout } = await run(tailscaleBinary(), ["serve", "status", "--json"], { timeout: 5000, windowsHide: true });
+    return new RegExp(`(127\\.0\\.0\\.1|localhost):${port}\\b`).test(stdout);
+  } catch {
+    return false;
+  }
+}
+
 export async function tailscaleServeOff(): Promise<void> {
   try {
     await run(tailscaleBinary(), ["serve", "--https=443", "off"], { timeout: 10000, windowsHide: true });

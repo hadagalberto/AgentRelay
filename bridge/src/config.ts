@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { TailscaleOptions } from "./remote.js";
@@ -77,7 +77,25 @@ export function loadConfig(): BridgeConfig {
 
 export function saveConfig(cfg: BridgeConfig) {
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
-  writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  // Abre, restringe a 0600 (também se o arquivo já existia) e só então grava o token.
+  const fd = openSync(CONFIG_PATH, "w", 0o600);
+  try {
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
+    writeSync(fd, JSON.stringify(cfg, null, 2) + "\n", null, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Grava o config só se ele ainda não tem token salvo (primeiro uso). */
+export function persistTokenIfNew(cfg: BridgeConfig) {
+  let saved = "";
+  try {
+    saved = JSON.parse(readFileSync(CONFIG_PATH, "utf8")).token ?? "";
+  } catch {
+    /* ainda não existe */
+  }
+  if (!saved) saveConfig(cfg);
 }
 
 export function rotateToken(cfg: BridgeConfig) {

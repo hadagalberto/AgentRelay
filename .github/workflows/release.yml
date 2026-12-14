@@ -41,6 +41,11 @@ jobs:
           else
             VERSION="$(node -p 'require("./app/app.json").expo.version')-dev.${GITHUB_RUN_NUMBER}"
           fi
+          # Valida antes de qualquer job usar a versão.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Versão inválida: $VERSION (use tags como v1.2.3 ou v1.2.3-beta.1)"
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Versão: $VERSION"
 
@@ -70,7 +75,9 @@ jobs:
       - run: npm ci
 
       - name: Definir versão
-        run: node ../scripts/set-version.mjs "${{ needs.version.outputs.version }}" "$GITHUB_RUN_NUMBER"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node ../scripts/set-version.mjs "$VERSION" "$GITHUB_RUN_NUMBER"
 
       - name: Gerar projeto Android (expo prebuild)
         run: npx expo prebuild --platform android --no-install
@@ -81,7 +88,7 @@ jobs:
         working-directory: app/android
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Assinar com a chave do projeto (se configurada)
+      - name: Assinar (chave do projeto em tags, se configurada)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -92,7 +99,8 @@ jobs:
           mkdir -p ../dist
           APK=android/app/build/outputs/apk/release/app-release.apk
           OUT="../dist/AgentRelay-${VERSION}.apk"
-          if [ -n "$KEYSTORE_B64" ]; then
+          # A chave oficial só assina builds de tag; PRs e execuções manuais usam a chave de debug.
+          if [ -n "$KEYSTORE_B64" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" sign \
@@ -104,7 +112,7 @@ jobs:
             rm -f "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" verify --print-certs "$OUT" | head -3
           else
-            echo "::warning::Secrets de assinatura não configurados; APK assinado com a chave de debug."
+            echo "::warning::APK assinado com a chave de debug (build fora de tag ou secrets não configurados)."
             cp "$APK" "$OUT"
           fi
           ls -lh ../dist
@@ -131,7 +139,9 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm ci
       - name: Definir versão
-        run: node ../scripts/set-version.mjs "${{ needs.version.outputs.version }}" "$GITHUB_RUN_NUMBER"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node ../scripts/set-version.mjs "$VERSION" "$GITHUB_RUN_NUMBER"
       - name: Empacotar
         run: |
           mkdir -p ../dist
@@ -163,9 +173,14 @@ jobs:
       - name: Publicar no npm (se NPM_TOKEN existir)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
             echo "::notice::NPM_TOKEN não configurado; pulando a publicação no npm."
+            exit 0
+          fi
+          if npm view "agentrelay@${VERSION}" version >/dev/null 2>&1; then
+            echo "::notice::agentrelay@${VERSION} já está no npm; pulando."
             exit 0
           fi
           TAG=latest
@@ -189,8 +204,13 @@ jobs:
 
           **Android:** baixe e instale o \`AgentRelay-${VERSION}.apk\` abaixo.
           EOF
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "AgentRelay $GITHUB_REF_NAME" \
-            --notes-file notes.md \
-            --generate-notes \
-            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+          # Se o release já existe (workflow repetido), só reenvia os arquivos.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "AgentRelay $GITHUB_REF_NAME" \
+              --notes-file notes.md \
+              --generate-notes \
+              $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+          fi

@@ -27,7 +27,7 @@ Sem o `NPM_TOKEN`, o CLI fica só no Release e instala pelo link: `npm install -
 
 ## Chave de assinatura do APK (recomendado)
 
-Sem configuração, o APK sai assinado com a chave de debug do template. Ele instala normalmente, mas qualquer pessoa tem essa chave. Para assinar com uma chave sua (e poder publicar na Play Store no futuro):
+Sem configuração, o APK sai assinado com a chave de debug do template. A chave do projeto só é usada em builds de tag; APKs de PR sempre usam a de debug. Ele instala normalmente, mas qualquer pessoa tem essa chave. Para assinar com uma chave sua (e poder publicar na Play Store no futuro):
 
 1. Gere a keystore uma vez, no seu PC (precisa de um JDK):
 

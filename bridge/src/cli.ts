@@ -12,13 +12,14 @@ import {
   configExists,
   expandHome,
   loadConfig,
+  persistTokenIfNew,
   rotateToken,
   saveConfig,
   setConfigPath,
   type BridgeConfig,
 } from "./config.js";
 import { claudeEnv } from "./providers/claude.js";
-import { discoverEndpoints, tailscaleStatus } from "./remote.js";
+import { discoverEndpoints, tailscaleServeActive, tailscaleStatus } from "./remote.js";
 import { printPairing, startServer, VERSION } from "./server.js";
 import type { AccountConfig } from "./types.js";
 
@@ -252,8 +253,11 @@ async function setup() {
   console.log(c.green(`\nPronto! Configuração salva em ${CONFIG_PATH}`));
   const start = await confirm("\nIniciar o AgentRelay agora?", true);
   closePrompt();
-  if (start) startServer(loadConfig());
-  else console.log(`Para iniciar depois: ${c.bold("agentrelay start")}\n`);
+  if (start) {
+    const fresh = loadConfig();
+    applyServerFlags(fresh);
+    startServer(fresh);
+  } else console.log(`Para iniciar depois: ${c.bold("agentrelay start")}\n`);
 }
 
 async function accounts() {
@@ -268,7 +272,12 @@ async function accounts() {
 async function accountAdd() {
   const cfg = loadConfig();
   const name = pos[2] ?? str("name") ?? (await ask("Nome da conta", `Claude ${cfg.accounts.length + 1}`));
-  const id = str("id") ?? uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
+  const explicitId = flags.id === undefined ? undefined : (str("id") ?? "");
+  if (explicitId !== undefined) {
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(explicitId)) fail(`ID inválido: "${explicitId}". Use letras, números, - ou _.`);
+    if (cfg.accounts.some((a) => a.id === explicitId)) fail(`Já existe uma conta com o ID "${explicitId}".`);
+  }
+  const id = explicitId ?? uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
   const profileDir = flags.default ? undefined : (expandHome(str("dir")) ?? join(homedir(), `.claude-${id}`));
   const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
   cfg.accounts.push(acc);
@@ -329,7 +338,7 @@ async function start() {
     return setup();
   }
   const cfg = loadConfig();
-  saveConfig(cfg); // persiste o token se ele acabou de ser gerado
+  persistTokenIfNew(cfg);
   applyServerFlags(cfg);
   if (!cfg.accounts.length) console.log(c.yellow("Nenhuma conta configurada. Rode: agentrelay setup"));
   startServer(cfg);
@@ -337,7 +346,7 @@ async function start() {
 
 async function pair() {
   const cfg = loadConfig();
-  saveConfig(cfg);
+  persistTokenIfNew(cfg);
   applyServerFlags(cfg);
   if (flags.rotate) {
     rotateToken(cfg);
@@ -345,7 +354,8 @@ async function pair() {
     console.log(c.yellow("Token trocado. Reinicie o AgentRelay e pareie o celular de novo."));
   }
   const endpoints = await discoverEndpoints(cfg.host, cfg.port, { ...cfg.tailscale, serve: false });
-  if (cfg.tailscale.serve) {
+  // Só anuncia o HTTPS se o `tailscale serve` estiver mesmo apontando para esta porta.
+  if (cfg.tailscale.serve && (await tailscaleServeActive(cfg.port))) {
     const ts = await tailscaleStatus();
     const dns = ts?.Self?.DNSName?.replace(/\.$/, "");
     if (dns) endpoints.unshift({ kind: "tailscale-https", url: `wss://${dns}`, label: `Tailscale HTTPS (${dns})` });

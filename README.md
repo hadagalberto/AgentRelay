@@ -88,11 +88,11 @@ No Windows dá para registrar como serviço com [pm2](https://pm2.keymetrics.io/
 ## Desenvolvimento
 
 ```bash
-# servidor/CLI
+# servidor/CLI (a partir da raiz do repositório)
 cd bridge && npm install
 npm run dev -- setup        # o mesmo que `agentrelay setup`, rodando do código
 
-# app
+# app (em outro terminal, a partir da raiz)
 cd app && npm install
 npx expo start              # abra no Expo Go (Android ou iPhone)
 ```
