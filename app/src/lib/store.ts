@@ -1,0 +1,349 @@
+// Estado global: PCs pareados, conexões WebSocket e sessões de todas as contas.
+import { create } from "zustand";
+import { loadHosts, newHostId, saveHosts, type Host } from "./hosts";
+import { notifyPermission, notifyTurnDone } from "./notify";
+import type {
+  Account,
+  ChatEvent,
+  HelloData,
+  PermissionRequest,
+  Project,
+  ServerPush,
+  SessionInfo,
+} from "./protocol";
+
+export type ConnState = "connecting" | "online" | "offline" | "unauthorized";
+
+export interface HostState {
+  conn: ConnState;
+  url?: string;
+  error?: string;
+  server?: HelloData["server"];
+  accounts: Account[];
+  projects: Project[];
+  sessions: Record<string, SessionInfo>;
+}
+
+/** Sessão identificada globalmente: hostId + id da sessão no bridge. */
+export const sessionKey = (hostId: string, sessionId: string) => `${hostId}~${sessionId}`;
+
+interface Store {
+  ready: boolean;
+  hosts: Host[];
+  hostState: Record<string, HostState>;
+  events: Record<string, ChatEvent[]>;
+  /** Sessão aberta na tela (não notifica o que já está visível). */
+  focused?: string;
+  init(): Promise<void>;
+  addHost(h: Omit<Host, "id">): Promise<Host>;
+  removeHost(id: string): Promise<void>;
+  renameHost(id: string, name: string): Promise<void>;
+  setFocused(key?: string): void;
+}
+
+const emptyState = (): HostState => ({ conn: "connecting", accounts: [], projects: [], sessions: {} });
+
+export const useStore = create<Store>((set, get) => ({
+  ready: false,
+  hosts: [],
+  hostState: {},
+  events: {},
+  focused: undefined,
+
+  async init() {
+    if (get().ready) return;
+    const hosts = await loadHosts();
+    set({ hosts, ready: true, hostState: Object.fromEntries(hosts.map((h) => [h.id, emptyState()])) });
+    for (const h of hosts) connect(h);
+  },
+
+  async addHost(data) {
+    // Mesmo token = mesmo PC: atualiza os endereços em vez de duplicar.
+    const existing = get().hosts.find((h) => h.token === data.token);
+    const host: Host = existing ? { ...existing, ...data } : { ...data, id: newHostId() };
+    const hosts = existing ? get().hosts.map((h) => (h.id === host.id ? host : h)) : [...get().hosts, host];
+    await saveHosts(hosts);
+    set((s) => ({ hosts, hostState: { ...s.hostState, [host.id]: s.hostState[host.id] ?? emptyState() } }));
+    disconnect(host.id);
+    connect(host);
+    return host;
+  },
+
+  async removeHost(id) {
+    disconnect(id);
+    const hosts = get().hosts.filter((h) => h.id !== id);
+    await saveHosts(hosts);
+    set((s) => {
+      const hostState = { ...s.hostState };
+      delete hostState[id];
+      return { hosts, hostState };
+    });
+  },
+
+  async renameHost(id, name) {
+    const hosts = get().hosts.map((h) => (h.id === id ? { ...h, name } : h));
+    await saveHosts(hosts);
+    set({ hosts });
+  },
+
+  setFocused(key) {
+    set({ focused: key });
+  },
+}));
+
+function patchHost(hostId: string, fn: (s: HostState) => Partial<HostState>) {
+  useStore.setState((st) => {
+    const cur = st.hostState[hostId];
+    if (!cur) return {};
+    return { hostState: { ...st.hostState, [hostId]: { ...cur, ...fn(cur) } } };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Conexões
+
+class HostConnection {
+  private ws?: WebSocket;
+  private seq = 0;
+  private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private subs = new Set<string>();
+  private retry = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
+  private urlIndex = 0;
+
+  constructor(public host: Host) {}
+
+  start() {
+    this.stopped = false;
+    this.open();
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.ws?.close();
+  }
+
+  /** Reconecta já (ex.: app voltou para o primeiro plano). */
+  kick() {
+    if (this.stopped) return;
+    const st = this.ws?.readyState;
+    if (st === WebSocket.OPEN || st === WebSocket.CONNECTING) return;
+    clearTimeout(this.timer);
+    this.retry = 0;
+    this.open();
+  }
+
+  private open() {
+    const url = this.host.urls[this.urlIndex % this.host.urls.length];
+    patchHost(this.host.id, () => ({ conn: "connecting", url }));
+    const sep = url.includes("?") ? "&" : "?";
+    const ws = new WebSocket(`${url.replace(/\/$/, "")}/ws${sep}token=${encodeURIComponent(this.host.token)}`);
+    this.ws = ws;
+    let opened = false;
+    let done = false;
+    let lastError = "";
+
+    // Chamado uma única vez quando a tentativa termina (fechou, deu erro antes de abrir ou expirou).
+    const finish = (reason = "") => {
+      if (done) return;
+      done = true;
+      clearTimeout(openTimeout);
+      for (const p of this.pending.values()) p.reject(new Error("Conexão perdida"));
+      this.pending.clear();
+      if (this.ws !== ws) return;
+      try {
+        ws.close();
+      } catch {
+        /* já fechado */
+      }
+      const unauthorized = !opened && /401/.test(`${lastError} ${reason}`);
+      patchHost(this.host.id, () => ({ conn: unauthorized ? "unauthorized" : "offline" }));
+      if (this.stopped) return;
+      if (!opened) this.urlIndex++; // tenta o próximo endereço
+      const delay = opened ? 1000 : Math.min(15000, 1000 * 2 ** Math.min(this.retry++, 4));
+      this.timer = setTimeout(() => this.open(), delay);
+    };
+
+    const openTimeout = setTimeout(() => {
+      if (!opened) finish("timeout");
+    }, 6000);
+
+    ws.onopen = async () => {
+      opened = true;
+      clearTimeout(openTimeout);
+      this.retry = 0;
+      try {
+        const hello: HelloData = await this.call("hello");
+        patchHost(this.host.id, () => ({
+          conn: "online",
+          error: undefined,
+          server: hello.server,
+          accounts: hello.accounts,
+          projects: hello.projects,
+          sessions: Object.fromEntries(hello.sessions.map((s) => [s.id, s])),
+        }));
+        // Reassina as sessões abertas, pedindo só o que chegou desde a desconexão.
+        for (const id of this.subs) this.subscribe(id).catch(() => undefined);
+      } catch (e: any) {
+        patchHost(this.host.id, () => ({ error: String(e?.message ?? e) }));
+      }
+    };
+
+    ws.onmessage = (e) => {
+      let m: any;
+      try {
+        m = JSON.parse(String(e.data));
+      } catch {
+        return;
+      }
+      if ((m.type === "ok" || m.type === "error") && m.reqId) {
+        const p = this.pending.get(m.reqId);
+        if (p) {
+          this.pending.delete(m.reqId);
+          if (m.type === "ok") p.resolve(m.data);
+          else p.reject(new Error(m.message));
+        }
+        return;
+      }
+      this.onPush(m as ServerPush);
+    };
+
+    ws.onerror = (e: any) => {
+      lastError = e?.message ? String(e.message) : "";
+      patchHost(this.host.id, () => ({ error: lastError || undefined }));
+      if (!opened) finish(lastError);
+    };
+
+    ws.onclose = (e: any) => finish(String(e?.reason ?? ""));
+  }
+
+  private onPush(m: ServerPush) {
+    const hostId = this.host.id;
+    switch (m.type) {
+      case "session": {
+        const prev = useStore.getState().hostState[hostId]?.sessions[m.session.id];
+        patchHost(hostId, (s) => ({ sessions: { ...s.sessions, [m.session.id]: m.session } }));
+        const key = sessionKey(hostId, m.session.id);
+        if (prev && prev.status === "running" && m.session.status === "idle" && useStore.getState().focused !== key) {
+          const acc = useStore.getState().hostState[hostId]?.accounts.find((a) => a.id === m.session.accountId);
+          notifyTurnDone(key, m.session, acc?.name);
+        }
+        break;
+      }
+      case "removed":
+        patchHost(hostId, (s) => {
+          const sessions = { ...s.sessions };
+          delete sessions[m.sessionId];
+          return { sessions };
+        });
+        break;
+      case "event": {
+        const key = sessionKey(hostId, m.sessionId);
+        useStore.setState((st) => {
+          const list = st.events[key] ?? [];
+          if (list.some((x) => x.id === m.event.id)) return {};
+          return { events: { ...st.events, [key]: [...list, m.event] } };
+        });
+        break;
+      }
+      case "permission": {
+        const key = sessionKey(hostId, m.session.id);
+        const acc = useStore.getState().hostState[hostId]?.accounts.find((a) => a.id === m.session.accountId);
+        notifyPermission(key, m.request, m.session, acc?.name, useStore.getState().focused === key);
+        break;
+      }
+    }
+  }
+
+  call<T = any>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("PC desconectado"));
+    const reqId = String(++this.seq);
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(reqId, { resolve, reject });
+      ws.send(JSON.stringify({ type, reqId, ...payload }));
+      setTimeout(() => {
+        if (this.pending.delete(reqId)) reject(new Error("Tempo esgotado"));
+      }, 60000);
+    });
+  }
+
+  async subscribe(sessionId: string) {
+    this.subs.add(sessionId);
+    const key = sessionKey(this.host.id, sessionId);
+    const list = useStore.getState().events[key] ?? [];
+    const afterId = list.length ? Number(list[list.length - 1].id) : 0;
+    const snap = await this.call<{ info: SessionInfo; events: ChatEvent[] }>("subscribe", { sessionId, afterId });
+    useStore.setState((st) => {
+      const cur = afterId ? (st.events[key] ?? []) : [];
+      const seen = new Set(cur.map((e) => e.id));
+      return { events: { ...st.events, [key]: [...cur, ...snap.events.filter((e) => !seen.has(e.id))] } };
+    });
+    patchHost(this.host.id, (s) => ({ sessions: { ...s.sessions, [sessionId]: snap.info } }));
+  }
+
+  unsubscribe(sessionId: string) {
+    this.subs.delete(sessionId);
+    this.call("unsubscribe", { sessionId }).catch(() => undefined);
+  }
+}
+
+const connections = new Map<string, HostConnection>();
+
+function connect(h: Host) {
+  const c = new HostConnection(h);
+  connections.set(h.id, c);
+  c.start();
+}
+
+function disconnect(id: string) {
+  connections.get(id)?.stop();
+  connections.delete(id);
+}
+
+export function conn(hostId: string): HostConnection {
+  const c = connections.get(hostId);
+  if (!c) throw new Error("PC não encontrado");
+  return c;
+}
+
+export function reconnectAll() {
+  for (const c of connections.values()) c.kick();
+}
+
+// ---------------------------------------------------------------------------
+// Seletores
+
+export interface SessionRef {
+  key: string;
+  hostId: string;
+  hostName: string;
+  session: SessionInfo;
+  account?: Account;
+}
+
+export function allSessions(st: Pick<Store, "hosts" | "hostState">): SessionRef[] {
+  const out: SessionRef[] = [];
+  for (const h of st.hosts) {
+    const hs = st.hostState[h.id];
+    if (!hs) continue;
+    for (const s of Object.values(hs.sessions))
+      out.push({
+        key: sessionKey(h.id, s.id),
+        hostId: h.id,
+        hostName: h.name,
+        session: s,
+        account: hs.accounts.find((a) => a.id === s.accountId),
+      });
+  }
+  const rank = (s: SessionInfo) => (s.status === "waiting_input" ? 0 : s.status === "running" || s.status === "starting" ? 1 : 2);
+  return out.sort((a, b) => rank(a.session) - rank(b.session) || b.session.updatedAt - a.session.updatedAt);
+}
+
+export function pendingCount(st: Pick<Store, "hosts" | "hostState">): number {
+  return allSessions(st).reduce((n, r) => n + r.session.pendingPermissions.length, 0);
+}
+
+export type { PermissionRequest };

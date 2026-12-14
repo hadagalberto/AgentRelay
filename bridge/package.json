@@ -1,0 +1,31 @@
+{
+  "name": "agentrelay-bridge",
+  "version": "0.1.0",
+  "description": "Bridge que expõe sessões de agentes de código (Claude Code, etc.) de várias contas para o app AgentRelay",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "login": "tsx src/cli.ts login",
+    "accounts": "tsx src/cli.ts accounts",
+    "typecheck": "tsc --noEmit",
+    "add": "tsx src/cli.ts add"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.347",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/qrcode-terminal": "^0.12.2",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}
