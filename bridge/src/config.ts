@@ -7,6 +7,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -88,10 +89,12 @@ export function loadConfig(): BridgeConfig {
 }
 
 export function saveConfig(cfg: BridgeConfig) {
-  mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+  // Se o config é um link simbólico, grava no arquivo apontado (o rename trocaria o link por um arquivo).
+  const target = existsSync(CONFIG_PATH) ? realpathSync(CONFIG_PATH) : CONFIG_PATH;
+  mkdirSync(dirname(target), { recursive: true });
   // Grava num temporário 0600 e troca com rename (atômico): uma interrupção nunca deixa o config truncado.
   // "wx" (O_EXCL) não segue symlink pré-criado; o sufixo aleatório evita colisão.
-  const tmp = `${CONFIG_PATH}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const tmp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   const fd = openSync(tmp, "wx", 0o600);
   try {
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
@@ -103,7 +106,7 @@ export function saveConfig(cfg: BridgeConfig) {
     throw e;
   }
   closeSync(fd);
-  renameSync(tmp, CONFIG_PATH);
+  renameSync(tmp, target);
 }
 
 /** Exclusão entre processos (start e pair simultâneos) por um arquivo .lock criado com O_EXCL. */
