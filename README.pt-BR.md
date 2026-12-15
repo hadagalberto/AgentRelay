@@ -43,7 +43,7 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 - **Modos de permissão e modelos.** Alterne entre `default`, `acceptEdits`, `plan`, `auto` e `bypassPermissions` e troque o modelo no meio da sessão.
 - **Histórico e retomada.** Veja as sessões que já estão no disco de cada conta, inclusive as abertas no terminal ou num app desktop, leia o transcript e continue pelo celular.
 - **Seu ambiente, intacto.** `CLAUDE.md`, settings, servidores MCP e skills são carregados como no terminal.
-- **Instalação com um comando.** `npm install -g agentrelay` e um assistente que encontra suas contas e mostra um QR code para parear o app.
+- **Instalação com um comando.** `npm install -g @hadagalberto.junior/agentrelay` e um assistente que encontra suas contas e mostra um QR code para parear o app.
 - **Sem servidor intermediário.** O celular fala direto com o seu computador, com autenticação por token e integração com o Tailscale (criptografado com WireGuard, e HTTPS opcional via `tailscale serve`).
 
 ## Como funciona
@@ -71,7 +71,7 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 Requisitos: **Node.js 20+** e o [Claude Code](https://code.claude.com/docs/en/setup) instalado.
 
 ```bash
-npm install -g agentrelay
+npm install -g @hadagalberto.junior/agentrelay
 agentrelay
 ```
 

@@ -43,7 +43,7 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 - **Permission modes and models.** Switch between `default`, `acceptEdits`, `plan`, `auto` and `bypassPermissions`, and change the model mid-session.
 - **History and resume.** Browse sessions already on disk for each account, including the ones you opened in the terminal or a desktop app, read the transcript and continue them from the phone.
 - **Your setup, untouched.** Your `CLAUDE.md`, settings, MCP servers and skills load exactly as they do in the terminal.
-- **One-command install.** `npm install -g agentrelay` and a guided setup that finds your existing accounts and shows a QR code to pair the app.
+- **One-command install.** `npm install -g @hadagalberto.junior/agentrelay` and a guided setup that finds your existing accounts and shows a QR code to pair the app.
 - **No third-party relay.** Your phone talks straight to your computer, with token authentication and built-in Tailscale support (WireGuard-encrypted, plus optional HTTPS through `tailscale serve`).
 
 ## How it works
@@ -71,7 +71,7 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 Requirements: **Node.js 20+** and [Claude Code](https://code.claude.com/docs/en/setup) installed.
 
 ```bash
-npm install -g agentrelay
+npm install -g @hadagalberto.junior/agentrelay
 agentrelay
 ```
 

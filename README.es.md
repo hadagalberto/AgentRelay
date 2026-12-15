@@ -43,7 +43,7 @@ Las apps oficiales solo ven una cuenta a la vez. AgentRelay está pensado para q
 - **Modos de permisos y modelos.** Alterna entre `default`, `acceptEdits`, `plan`, `auto` y `bypassPermissions`, y cambia de modelo a mitad de sesión.
 - **Historial y reanudación.** Consulta las sesiones que ya están en disco para cada cuenta, incluidas las abiertas en la terminal o en una app de escritorio, lee la transcripción y continúalas desde el móvil.
 - **Tu entorno, intacto.** `CLAUDE.md`, ajustes, servidores MCP y skills se cargan igual que en la terminal.
-- **Instalación con un comando.** `npm install -g agentrelay` y un asistente que encuentra tus cuentas y muestra un código QR para emparejar la app.
+- **Instalación con un comando.** `npm install -g @hadagalberto.junior/agentrelay` y un asistente que encuentra tus cuentas y muestra un código QR para emparejar la app.
 - **Sin servidor intermediario.** El móvil habla directamente con tu ordenador, con autenticación por token e integración con Tailscale (cifrado con WireGuard, y HTTPS opcional mediante `tailscale serve`).
 
 ## Cómo funciona
@@ -71,7 +71,7 @@ Las apps oficiales solo ven una cuenta a la vez. AgentRelay está pensado para q
 Requisitos: **Node.js 20+** y [Claude Code](https://code.claude.com/docs/en/setup) instalado.
 
 ```bash
-npm install -g agentrelay
+npm install -g @hadagalberto.junior/agentrelay
 agentrelay
 ```
 
