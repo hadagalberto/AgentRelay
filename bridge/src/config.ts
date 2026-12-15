@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  linkSync,
   fchmodSync,
   fsyncSync,
   mkdirSync,
@@ -162,34 +163,37 @@ function parseOwner(raw: string): LockOwner | undefined {
     const o = JSON.parse(raw);
     if (typeof o?.pid === "number" && typeof o?.host === "string" && typeof o?.nonce === "string") return o;
   } catch {
-    /* lock vazio (recém-criado) ou de uma versão antiga */
+    /* lock de uma versão antiga (sem dono) ou corrompido */
   }
   return undefined;
 }
 
+/**
+ * Cria o lock já com o dono dentro: grava um temporário exclusivo e publica com link() (atômico,
+ * falha com EEXIST). Assim o lock nunca existe vazio, e não há janela entre criar o caminho e
+ * registrar o dono.
+ */
 function tryCreateLock(lock: string, me: LockOwner): boolean {
-  let fd: number;
-  try {
-    fd = openSync(lock, "wx", 0o600);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw e;
-  }
+  const tmp = `${lock}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
   try {
     writeFileSync(fd, JSON.stringify(me), "utf8");
     fsyncSync(fd);
-    closeSync(fd);
   } catch (e) {
-    // O arquivo é desta aquisição: sem ele ficar para trás, a próxima tentativa não espera à toa.
-    try {
-      closeSync(fd);
-    } catch {
-      /* já fechado */
-    }
-    rmSync(lock, { force: true });
+    closeSync(fd);
+    rmSync(tmp, { force: true });
     throw e;
   }
-  return true;
+  closeSync(fd);
+  try {
+    linkSync(tmp, lock);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
 interface LockSnapshot {
