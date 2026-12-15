@@ -57,10 +57,21 @@ test("sessão aberta pelo AgentRelay mantém a conta usada, persistida em disco"
   assert.equal(resolveOwner(accounts, dirOf, shared, "s10", undefined, reloaded)?.id, "corp");
 });
 
-test("arquivo de donos corrompido é ignorado", () => {
-  const file = join(tmp, "bad.json");
-  writeFileSync(file, "{nope");
-  assert.equal(new OwnerStore(file).get("x"), undefined);
+test("arquivo que não é de vínculos é ignorado e nunca sobrescrito", () => {
+  const bad = join(tmp, "bad.json");
+  writeFileSync(bad, "{nope");
+  const s1 = new OwnerStore(bad);
+  assert.equal(s1.get("x"), undefined);
+  s1.set("x", "corp");
+  assert.equal(readFileSync(bad, "utf8"), "{nope");
+
+  const cfg = join(tmp, "a.json.owners");
+  const cfgText = JSON.stringify({ accounts: [{ id: "corp" }], port: 7777 });
+  writeFileSync(cfg, cfgText);
+  const s2 = new OwnerStore(cfg);
+  s2.set("y", "corp");
+  assert.equal(s2.get("y"), "corp"); // vale em memória
+  assert.equal(readFileSync(cfg, "utf8"), cfgText); // o config continua intacto
 });
 
 test("sameProfileDir: maiúsculas só importam em disco que diferencia", () => {

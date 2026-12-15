@@ -21,10 +21,17 @@ export class OwnerStore {
   constructor(private file?: string) {
     if (!file || !existsSync(file)) return;
     try {
-      const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
-      for (const [k, v] of Object.entries(raw)) if (typeof v === "string") this.map.set(k, v);
+      const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+      const entries = raw && typeof raw === "object" && !Array.isArray(raw) ? Object.entries(raw) : null;
+      if (!entries || entries.some(([, v]) => typeof v !== "string")) {
+        // Não é um arquivo de vínculos (ex.: um config com esse nome): nunca sobrescreve.
+        this.file = undefined;
+        return;
+      }
+      for (const [k, v] of entries) this.map.set(k, v as string);
     } catch {
-      /* arquivo corrompido: recomeça vazio */
+      // Não é JSON: pode ser qualquer arquivo do usuário, então também não sobrescreve.
+      this.file = undefined;
     }
   }
 
