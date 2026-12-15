@@ -37,6 +37,8 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
    npm publish --access public
    ```
 
+   (Se a primeira versão for uma pré-release, use `npm publish --access public --tag next`.)
+
 3. Em [npmjs.com](https://www.npmjs.com/package/@agentrelay/cli), abra **Settings** do pacote e, em **Trusted Publisher**, escolha **GitHub Actions** e preencha:
 
    | Campo | Valor |
@@ -46,11 +48,11 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
    | Workflow filename | `release.yml` |
    | Environment name | (vazio) |
 
-   Deixe a publicação (`npm publish`) permitida. Pelo terminal, o equivalente é `npm trust github @agentrelay/cli --file release.yml --repo hadagalberto/AgentRelay --allow-publish`.
+   Deixe a publicação (`npm publish`) permitida. Pelo terminal, o equivalente é `npm trust github @agentrelay/cli --file release.yml --repo hadagalberto/AgentRelay --allow-publish` (precisa de um npm recente, 11.15 ou mais novo, e 2FA ligada na conta).
 
 4. Opcional, mas recomendado: na mesma página, em **Publishing access**, marque *Require two-factor authentication and disallow tokens*. O Trusted Publishing continua funcionando.
 
-Da próxima tag em diante a publicação é automática. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
+Da próxima tag em diante a publicação é automática. O passo do npm não bloqueia o Release: depois de cada tag, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @agentrelay/cli version`. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
 
 Alternativa: se existir o secret `NPM_TOKEN`, o workflow usa esse token (serve para a primeira publicação sem passar pelo PC). Apague-o depois de cadastrar o Trusted Publisher.
 
