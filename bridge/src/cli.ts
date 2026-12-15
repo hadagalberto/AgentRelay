@@ -12,10 +12,10 @@ import {
   configExists,
   expandHome,
   loadConfig,
-  persistTokenIfNew,
+  loadConfigWithToken,
   rotateToken,
-  saveConfig,
   setConfigPath,
+  updateConfig,
   type BridgeConfig,
 } from "./config.js";
 import { claudeEnv, claudeProfileDir, readTranscriptSource } from "./providers/claude.js";
@@ -156,6 +156,35 @@ function nextColor(cfg: BridgeConfig) {
   return ACCOUNT_COLORS[cfg.accounts.length % ACCOUNT_COLORS.length];
 }
 
+/**
+ * Grava uma conta nova relendo o config dentro do lock. Devolve o config gravado; a conta só
+ * entrou se `saved.accounts.includes(acc)`.
+ *  - `dedupDir` (só no setup, que descobre pastas): se outro processo já cadastrou a mesma pasta,
+ *    mantém o cadastro de lá. No `account add` a pasta não identifica a conta: várias contas podem
+ *    dividir a mesma pasta, separadas pelas origens (`sources`).
+ *  - Se o ID foi tomado nesse meio-tempo, escolhe outro (ou falha, se o ID foi pedido explicitamente).
+ */
+// Dentro de updateConfig, erros são lançados (nunca process.exit), para o lock ser liberado.
+function persistAccount(
+  acc: AccountConfig,
+  opts: { explicitId?: boolean; dedupDir?: boolean; autoDir?: boolean } = {},
+): BridgeConfig {
+  return updateConfig((f) => {
+    // Pasta gerada automaticamente (~/.claude-<id>) acompanha o ID final, escolhido aqui dentro do lock.
+    if (opts.autoDir && f.accounts.some((a) => a.id === acc.id)) {
+      acc.id = uniqueId(f, acc.id);
+      acc.profileDir = join(homedir(), `.claude-${acc.id}`);
+    }
+    if (opts.dedupDir && f.accounts.some((a) => a.provider === acc.provider && sameDir(a.profileDir, acc.profileDir)))
+      return false;
+    if (f.accounts.some((a) => a.id === acc.id)) {
+      if (opts.explicitId) throw new Error(`Já existe uma conta com o ID "${acc.id}".`);
+      acc.id = uniqueId(f, acc.id);
+    }
+    f.accounts.push(acc);
+  });
+}
+
 function sameDir(a?: string, b?: string) {
   const norm = (p?: string) => (p ? resolve(p).toLowerCase() : join(homedir(), ".claude").toLowerCase());
   return norm(a) === norm(b);
@@ -174,6 +203,7 @@ async function setup() {
   const cfg = loadConfig();
 
   // 1. Contas que já existem no PC
+  const offered = new Set<string>(); // contas cujo login já foi oferecido nesta execução
   console.log(c.bold("1. Contas do Claude Code"));
   for (const dir of discoverProfiles()) {
     const profileDir = dir || undefined;
@@ -193,13 +223,28 @@ async function setup() {
       profileDir,
       color: nextColor(cfg),
     };
-    cfg.accounts.push(acc);
+    // Reconcilia com o que ficou gravado antes de anunciar a conta ou abrir o login.
+    const saved = persistAccount(acc, { dedupDir: true });
+    cfg.accounts = saved.accounts;
+    if (!saved.accounts.includes(acc)) {
+      console.log(c.yellow("   Outro comando cadastrou esta pasta agora há pouco; mantendo o cadastro dele."));
+      continue;
+    }
+    if (!auth.loggedIn) offered.add(acc.id);
     if (!auth.loggedIn && (await confirm("   Fazer login agora?", true))) {
       closePrompt();
       await login(acc);
     }
   }
   for (const a of cfg.accounts) console.log(`   • ${a.name} ${c.dim(a.profileDir ?? "~/.claude")}`);
+  // Conta salva num setup anterior que foi interrompido antes do login: oferece o login de novo.
+  for (const a of cfg.accounts) {
+    if (a.provider !== "claude" || offered.has(a.id) || authStatus(a).loggedIn) continue;
+    if (await confirm(`   ${a.name} ainda não fez login. Fazer agora?`, true)) {
+      closePrompt();
+      await login(a);
+    }
+  }
 
   while (
     await confirm(
@@ -211,20 +256,25 @@ async function setup() {
     const id = uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
     const profileDir = join(homedir(), `.claude-${id}`);
     const acc: AccountConfig = { id, name, provider: "claude", profileDir, color: nextColor(cfg) };
-    cfg.accounts.push(acc);
-    saveConfig(cfg);
+    const saved = persistAccount(acc, { dedupDir: true, autoDir: true });
+    cfg.accounts = saved.accounts;
+    if (!saved.accounts.includes(acc)) {
+      console.log(c.yellow(`   ${acc.profileDir} acabou de ser cadastrada por outro comando; pulei esta conta.`));
+      continue;
+    }
     closePrompt();
     await login(acc);
   }
 
   // 2. Acesso remoto
   console.log(c.bold("\n2. Acesso remoto"));
+  let serve: boolean | undefined;
   const ts = await tailscaleStatus();
   if (ts?.Self && cfg.tailscale.enabled === false) {
     console.log(c.yellow("   Tailscale desativado no config (tailscale.enabled = false); mantendo assim."));
   } else if (ts?.Self) {
     console.log(`   Tailscale ligado: ${c.green(ts.Self.DNSName?.replace(/\.$/, "") ?? "ok")}`);
-    cfg.tailscale.serve = await confirm(
+    serve = await confirm(
       "   Usar HTTPS pela tailnet (tailscale serve)? Precisa do HTTPS ligado na tailnet",
       cfg.tailscale.serve,
     );
@@ -239,6 +289,7 @@ async function setup() {
 
   // 3. Pastas favoritas
   console.log(c.bold("\n3. Pastas de projetos (atalhos no app)"));
+  const newProjects: { name: string; path: string }[] = [];
   for (;;) {
     const p = await ask("   Caminho de uma pasta (Enter para pular)");
     if (!p) break;
@@ -247,15 +298,20 @@ async function setup() {
       console.log(c.red(`   ${full} não existe.`));
       continue;
     }
-    if (!cfg.projects.some((x) => x.path === full)) cfg.projects.push({ name: basename(full) || full, path: full });
+    if (!cfg.projects.some((x) => x.path === full) && !newProjects.some((x) => x.path === full))
+      newProjects.push({ name: basename(full) || full, path: full });
   }
 
-  saveConfig(cfg);
+  // Grava só o que mudou nesta etapa, sobre o config relido (outro comando pode ter mexido nele).
+  updateConfig((f) => {
+    if (serve !== undefined) f.tailscale.serve = serve;
+    for (const p of newProjects) if (!f.projects.some((x) => x.path === p.path)) f.projects.push(p);
+  });
   console.log(c.green(`\nPronto! Configuração salva em ${CONFIG_PATH}`));
   const start = await confirm("\nIniciar o AgentRelay agora?", true);
   closePrompt();
   if (start) {
-    const fresh = loadConfig();
+    const fresh = loadConfigWithToken();
     applyServerFlags(fresh);
     startServer(fresh);
   } else console.log(`Para iniciar depois: ${c.bold("agentrelay start")}\n`);
@@ -284,9 +340,9 @@ async function accountAdd() {
   const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
   const sources = parseSources(str("sources") ?? str("source"));
   if (sources?.length) acc.sources = sources;
-  cfg.accounts.push(acc);
-  saveConfig(cfg);
-  console.log(c.green(`Conta "${name}" (${id}) adicionada${profileDir ? ` usando ${profileDir}` : ""}.`));
+  const autoDir = !flags.default && !str("dir");
+  persistAccount(acc, { explicitId: explicitId !== undefined, autoDir: autoDir && explicitId === undefined });
+  console.log(c.green(`Conta "${name}" (${acc.id}) adicionada${acc.profileDir ? ` usando ${acc.profileDir}` : ""}.`));
   if (acc.provider === "claude" && !authStatus(acc).loggedIn) {
     const go = flags["no-login"] ? false : await confirm("Fazer login agora?", true);
     closePrompt();
@@ -299,7 +355,14 @@ async function accountAdd() {
 function parseSources(v: string | undefined): string[] | undefined {
   if (v === undefined) return undefined;
   if (/^(none|nenhuma|-)$/i.test(v.trim())) return [];
-  return [...new Set(v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      v
+        .split(/[\s,]+/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /** Quantas sessões de cada origem existem em cada pasta de perfil (ajuda a escolher as origens). */
@@ -352,20 +415,25 @@ function accountSources() {
     console.log(`${a.id}: ${a.sources?.length ? a.sources.join(", ") : "(sessões da própria pasta)"}`);
     return;
   }
-  if (list.length) a.sources = list;
-  else delete a.sources;
-  saveConfig(cfg);
+  updateConfig((f) => {
+    // Confere que ainda é a mesma conta (o ID pode ter sido removido e reaproveitado nesse meio-tempo).
+    const cur = f.accounts.find((x) => x.id === a.id);
+    if (!cur || cur.provider !== a.provider || cur.profileDir !== a.profileDir)
+      throw new Error(`A conta "${a.id}" mudou ou foi removida enquanto o comando rodava. Rode de novo.`);
+    if (list.length) cur.sources = list;
+    else delete cur.sources;
+  });
   console.log(c.green(`Conta "${a.id}": ${list.length ? `sessões de ${list.join(", ")}` : "sessões da própria pasta"}.`));
   console.log(c.dim("Reinicie o agentrelay para aplicar."));
 }
 
 function accountRemove() {
-  const cfg = loadConfig();
   const id = pos[2];
-  const before = cfg.accounts.length;
-  cfg.accounts = cfg.accounts.filter((a) => a.id !== id);
-  if (cfg.accounts.length === before) return fail(`Conta "${id}" não existe.`);
-  saveConfig(cfg);
+  updateConfig((f) => {
+    const before = f.accounts.length;
+    f.accounts = f.accounts.filter((a) => a.id !== id);
+    if (f.accounts.length === before) throw new Error(`Conta "${id}" não existe.`);
+  });
   console.log(`Conta "${id}" removida do AgentRelay (o login e o histórico continuam na pasta do perfil).`);
 }
 
@@ -378,20 +446,21 @@ async function loginCmd() {
 }
 
 function projectAdd() {
-  const cfg = loadConfig();
   const p = expandHome(pos[2]);
   if (!p || !existsSync(p)) return fail(`Pasta não encontrada: ${pos[2] ?? ""}`);
-  if (!cfg.projects.some((x) => x.path === p)) cfg.projects.push({ name: str("name") ?? basename(p), path: p });
-  saveConfig(cfg);
+  updateConfig((f) => {
+    if (f.projects.some((x) => x.path === p)) return false;
+    f.projects.push({ name: str("name") ?? basename(p), path: p });
+  });
   console.log(`Projeto ${p} adicionado.`);
 }
 
 function projectRemove() {
-  const cfg = loadConfig();
   const key = pos[2];
   const target = expandHome(key);
-  cfg.projects = cfg.projects.filter((x) => x.name !== key && x.path !== target);
-  saveConfig(cfg);
+  updateConfig((f) => {
+    f.projects = f.projects.filter((x) => x.name !== key && x.path !== target);
+  });
   console.log("Projeto removido.");
 }
 
@@ -410,20 +479,17 @@ async function start() {
     console.log(c.yellow("Nenhuma configuração encontrada. Vamos configurar primeiro."));
     return setup();
   }
-  const cfg = loadConfig();
-  cfg.token = persistTokenIfNew(cfg);
+  // Token e contas saem da mesma leitura do arquivo.
+  const cfg = loadConfigWithToken();
   applyServerFlags(cfg);
   if (!cfg.accounts.length) console.log(c.yellow("Nenhuma conta configurada. Rode: agentrelay setup"));
   startServer(cfg);
 }
 
 async function pair() {
-  const cfg = loadConfig();
-  cfg.token = persistTokenIfNew(cfg);
+  // Salva só o token novo: --host/--port valem apenas para o QR, nunca viram configuração.
+  const cfg = flags.rotate ? updateConfig(rotateToken) : loadConfigWithToken();
   if (flags.rotate) {
-    // Salva só o token novo: --host/--port valem apenas para o QR, nunca viram configuração.
-    rotateToken(cfg);
-    saveConfig(cfg);
     console.log(c.yellow("Token trocado. Reinicie o AgentRelay e pareie o celular de novo."));
   }
   applyServerFlags(cfg);
