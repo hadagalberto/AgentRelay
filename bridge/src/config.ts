@@ -123,15 +123,15 @@ function writeConfigFile(cfg: BridgeConfig) {
 //  - Só quem tem o nonce apaga o lock ou grava o config (posse verificável).
 //  - Lock de um processo que morreu nesta máquina é recuperado na hora. Lock de processo vivo
 //    nesta máquina nunca é roubado (depois de LOCK_WAIT_MS o comando desiste com erro).
-//    Lock de outra máquina (config numa pasta de rede) ou sem dono legível só é recuperado
-//    depois de LOCK_STALE_MS.
+//    Lock de outra máquina (config numa pasta de rede) só é recuperado depois de LOCK_STALE_MS.
+//    Lock sem dono legível nunca é recuperado sozinho.
 //  - A recuperação é serializada por um segundo arquivo (config.json.lock.break, O_EXCL): dentro
 //    dele, o recuperador confere que o lock ainda é exatamente o observado (inode + conteúdo) e só
 //    então o apaga. Como o dono de um lock recuperável está morto (ou sumido há LOCK_STALE_MS),
 //    ninguém mais mexe naquele caminho enquanto o recuperador decide, e um lock novo nunca é
 //    removido por engano. O .break só é apagado pelo próprio dono.
 
-/** Idade a partir da qual um lock de outra máquina, ou sem dono legível, é tido como abandonado. */
+/** Idade a partir da qual um lock de outra máquina é tido como abandonado. */
 export const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
 
@@ -250,6 +250,9 @@ function isReclaimable(s: { raw: string; mtimeMs: number }) {
   // Nesta máquina, só o PID morto libera o lock: a idade não distingue um processo suspenso de um
   // PID reaproveitado. Nesse caso raro, o erro de "travado" mostra o PID e o arquivo para apagar à mão.
   if (owner && owner.host === hostname()) return !pidAlive(owner.pid);
+  // Lock sem dono legível (versão antiga, corrompido, ou criado pelo plano B sem hard link e ainda
+  // sem o dono gravado) nunca é recuperado sozinho: o erro de "travado" orienta a apagá-lo à mão.
+  if (!owner) return false;
   return Date.now() - s.mtimeMs > LOCK_STALE_MS;
 }
 

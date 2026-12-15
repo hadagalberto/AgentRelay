@@ -110,3 +110,12 @@ test("um .break abandonado nunca é apagado por terceiros; o erro orienta a limp
   updateConfig((c) => void c.projects.push({ name: "z", path: "/z" }));
   assert.equal(existsSync(lockPath()), false);
 });
+
+test("lock sem dono legível nunca é recuperado sozinho", () => {
+  writeFileSync(lockPath(), "");
+  const old = (Date.now() - 120_000) / 1000;
+  utimesSync(lockPath(), old, old);
+  assert.throws(() => updateConfig(() => {}), /travado/);
+  assert.ok(existsSync(lockPath()));
+  rmSync(lockPath());
+});
