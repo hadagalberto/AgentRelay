@@ -23,7 +23,8 @@ export function StatusIcon({ status, colors }: { status: SessionStatus; colors: 
  * Uma sessão na lista. Quando há um único pedido de permissão simples, dá para
  * permitir ou negar ali mesmo, sem abrir a conversa.
  */
-const QUICK_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
+// Ferramentas cujo resumo mostra a ação inteira (Glob/Grep omitem o "path", então ficam de fora).
+const QUICK_TOOLS = new Set(["Read", "WebSearch", "WebFetch"]);
 
 export function SessionRow({ item, onPress, showHost }: { item: SessionRef; onPress: () => void; showHost: boolean }) {
   const styles = useStyles();
