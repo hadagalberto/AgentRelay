@@ -238,6 +238,56 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+      # AAB para a Google Play: só em release completo e com a chave oficial (a Play exige a mesma chave sempre).
+      # A compilação roda sem acesso aos secrets; a chave só entra no passo de assinatura.
+      - name: Compilar AAB (Google Play)
+        if: needs.version.outputs.mode == 'full'
+        working-directory: app/android
+        run: ./gradlew bundleRelease --no-daemon
+
+      - name: Assinar AAB (Google Play)
+        if: needs.version.outputs.mode == 'full'
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::Sem keystore oficial: AAB não gerado."
+            exit 0
+          fi
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          OUT="$GITHUB_WORKSPACE/play/AgentRelay-${VERSION}.aab"
+          mkdir -p "$GITHUB_WORKSPACE/play"
+          KS="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KS"' EXIT
+          echo "$KEYSTORE_B64" | base64 -d > "$KS"
+          # Tira a assinatura de debug do Gradle antes de assinar com a chave oficial.
+          zip -q -d "$AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' 'META-INF/*.MF' || true
+          jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore "$KS" -storepass:env KS_PASS -keypass:env KEY_PASS \
+            -signedjar "$OUT" "$AAB" "$KEY_ALIAS"
+          # Se a verificação falhar, o arquivo sai antes do upload.
+          # jarsigner -verify devolve 0 até para arquivo sem assinatura; por isso confere a mensagem.
+          if ! VERIFY="$(jarsigner -verify "$OUT")" || ! grep -q "jar verified" <<<"$VERIFY"; then
+            rm -f "$OUT"
+            echo "::error::A verificação da assinatura do AAB falhou."
+            exit 1
+          fi
+          ls -lh "$GITHUB_WORKSPACE/play"
+
+      # Fica só como artifact do run (não vai para o GitHub Release): é para enviar à Play.
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.mode == 'full'
+        with:
+          name: play-aab
+          path: play/*.aab
+          if-no-files-found: ignore
+
   cli:
     needs: version
     if: needs.version.outputs.mode != 'none'
@@ -441,6 +491,8 @@ jobs:
           # Se o job npm falhou antes de comparar com o registro, o .tgz não é confiável: trata como divergente.
           CLI_MISMATCH: ${{ (needs.npm.result == 'failure' || needs.npm.outputs.cli_mismatch == 'true') && 'true' || '' }}
         run: |
+          # O AAB é só para a Play; não entra no Release público.
+          rm -f dist/*.aab
           TGZ="$(ls dist/*.tgz)"
           if [ "$CLI_MISMATCH" = true ]; then
             echo "::warning::O .tgz difere do que está no npm; o Release sai sem o CLI."

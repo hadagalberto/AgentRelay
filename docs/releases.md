@@ -98,3 +98,7 @@ Sem configuração, o APK sai assinado com a chave de debug do template. A chave
 Guarde a keystore num lugar seguro: sem ela não dá para publicar atualizações com a mesma chave. Nunca faça commit dela.
 
 > Ao trocar da chave de debug para a sua, o Android não deixa atualizar por cima: desinstale a versão antiga uma vez.
+
+## AAB para a Google Play
+
+No release completo, com a keystore configurada, o workflow também gera o **AAB** assinado com a chave do projeto. Ele fica só como *artifact* do run, com o nome `play-aab`, na aba Actions. Não entra no GitHub Release. Baixe esse arquivo e envie na Play Console (**Produção > Criar nova versão**). O `versionCode` é o número do run, então cada release sai com um código maior que o anterior.
