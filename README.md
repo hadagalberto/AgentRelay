@@ -44,7 +44,7 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 - **History and resume.** Browse sessions already on disk for each account, including the ones you opened in the terminal or a desktop app, read the transcript and continue them from the phone.
 - **Your setup, untouched.** Your `CLAUDE.md`, settings, MCP servers and skills load exactly as they do in the terminal.
 - **One-command install.** `npm install -g agentrelay` and a guided setup that finds your existing accounts and shows a QR code to pair the app.
-- **Private by default.** Built-in Tailscale support (including HTTPS through `tailscale serve`), token authentication and no third-party relay server.
+- **No third-party relay.** Your phone talks straight to your computer, with token authentication and built-in Tailscale support (WireGuard-encrypted, plus optional HTTPS through `tailscale serve`).
 
 ## How it works
 
@@ -124,7 +124,7 @@ The config lives in `~/.agentrelay/config.json` (override with `--config` or the
 | `tailscale.serve` | `true` publishes AgentRelay over HTTPS on your tailnet via `tailscale serve` |
 | `host` / `port` | Where the server listens. Default `0.0.0.0:8787` |
 
-> **Upgrading from v0.1?** It read `bridge/config.json`. Move that file to `~/.agentrelay/config.json` (or run with `--config bridge/config.json`) before the first `agentrelay`, otherwise setup creates a new config with a new token.
+> **Upgrading from v0.1?** It read `bridge/config.json`. Move that file to `~/.agentrelay/config.json` (or run with `--config bridge/config.json`) before the first `agentrelay`, otherwise setup creates a new config with a new token. On macOS/Linux, also run `chmod 600 ~/.agentrelay/config.json`, since an existing token is reused without rewriting the file.
 
 ### Keeping it running
 
@@ -142,7 +142,8 @@ Without Tailscale, the app works on the same Wi-Fi network using the computer's 
 
 ## Security
 
-- The token in `config.json` grants full control of your sessions, and sessions can run commands on your computer. Keep `~/.agentrelay/config.json` private; it is written with `0600` permissions.
+- The token in `config.json` grants full control of your sessions, and sessions can run commands on your computer. Keep `~/.agentrelay/config.json` private. On macOS/Linux it is written with `0600` permissions; on Windows its access follows the folder's ACL, which by default is your user profile.
+- On the local network without Tailscale, the app connects over plain `ws://`: the token and the session traffic are **not encrypted**. Only use that on networks you trust. Tailscale encrypts everything; for the HTTPS route alone, also set `"host": "127.0.0.1"` so the direct LAN route is closed.
 - Prefer Tailscale over exposing the port to the internet. To revoke access, run `agentrelay pair --rotate` and pair again.
 - `bypassPermissions` lets the agent act without asking. Only use it in folders where that is acceptable.
 - Please report vulnerabilities privately through [GitHub security advisories](https://github.com/hadagalberto/AgentRelay/security/advisories/new) rather than public issues.
