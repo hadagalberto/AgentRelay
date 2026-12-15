@@ -99,6 +99,17 @@ Guarde a keystore num lugar seguro: sem ela não dá para publicar atualizaçõe
 
 > Ao trocar da chave de debug para a sua, o Android não deixa atualizar por cima: desinstale a versão antiga uma vez.
 
+## IDs do AdMob
+
+Os IDs reais do AdMob não ficam no código. O job `android` do release lê dois secrets do repositório (Settings > Secrets and variables > Actions):
+
+| Secret | Valor |
+|---|---|
+| `ADMOB_ANDROID_APP_ID` | App ID do AdMob (`ca-app-pub-…~…`) |
+| `ADMOB_BANNER_ID` | bloco do banner da lista de sessões (`ca-app-pub-…/…`) |
+
+O `app/app.config.js` usa o primeiro no manifesto e o Metro embute o segundo no bundle (como `EXPO_PUBLIC_ADMOB_BANNER_ID`). Sem os secrets (forks, builds locais, CI de PR), o app usa os [IDs de teste do Google](https://developers.google.com/admob/android/test-ads), então builds de terceiros não exibem anúncios da conta oficial.
+
 ## AAB para a Google Play
 
 No release completo, com a keystore configurada, o workflow também gera o **AAB** assinado com a chave do projeto. Ele fica só como *artifact* do run, com o nome `play-aab`, na aba Actions. Não entra no GitHub Release. Baixe esse arquivo e envie na Play Console (**Produção > Criar nova versão**). O `versionCode` é o número do run, então cada release sai com um código maior que o anterior.
