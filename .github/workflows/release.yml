@@ -89,8 +89,10 @@ jobs:
             CLI_NOW="$(cli_version)"
             if [[ "$APP_NOW" != "$APP_BEFORE" ]] && ! tag_exists "v$APP_NOW"; then
               MODE=full; VERSION="$APP_NOW"; TAG="v$APP_NOW"
-            elif ! on_npm "$CLI_NOW" && ! tag_exists "cli-v$CLI_NOW"; then
-              MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"; CREATE_TAG=true
+            elif ! on_npm "$CLI_NOW"; then
+              # Também cobre uma tag cli-v* que já existe mas cuja publicação falhou.
+              MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"
+              tag_exists "$TAG" || CREATE_TAG=true
             else
               echo "Nenhuma versão nova (app $APP_NOW, CLI $CLI_NOW); nada a publicar."
             fi
@@ -267,7 +269,8 @@ jobs:
           # Com Trusted Publishing não há token. O NPM_TOKEN só é usado se existir
           # (por exemplo, na primeira publicação, antes de o pacote existir no npm).
           if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
-          TGZ="$(ls dist/*.tgz)"
+          # O "./" é obrigatório: "dist/x.tgz" seria lido como o repositório GitHub "dist/x.tgz".
+          TGZ="$(ls ./dist/*.tgz)"
           if ! VIEW_ERR="$(npm view @hadagalberto.junior/agentrelay name 2>&1 >/dev/null)"; then
             if ! grep -q E404 <<<"$VIEW_ERR"; then
               echo "::warning::Não deu para consultar o npm; a publicação não foi verificada. $VIEW_ERR"
