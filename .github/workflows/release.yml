@@ -101,11 +101,14 @@ jobs:
               MODE=full; VERSION="$APP_NOW"; TAG="v$APP_NOW"
             elif ! on_npm "$CLI_NOW"; then
               # Também cobre uma tag cli-v* que já existe mas cuja publicação falhou.
-              # Tag ausente (404/422) é "sem reserva"; qualquer outro erro interrompe em vez de publicar às cegas.
-              if ! V_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/v$CLI_NOW" --jq .sha 2>v_err)"; then
-                if grep -qE 'HTTP (404|422)' v_err; then V_SHA=""; else
-                  echo "::error::Não deu para consultar a tag v$CLI_NOW: $(cat v_err)"; exit 1
+              # Só um 404 da ref confirma "sem reserva"; qualquer outro erro interrompe em vez de publicar às cegas.
+              V_SHA=""
+              if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v$CLI_NOW" >/dev/null 2>v_err; then
+                if ! V_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/v$CLI_NOW" --jq .sha)"; then
+                  echo "::error::A tag v$CLI_NOW existe, mas não deu para ler o commit dela."; exit 1
                 fi
+              elif ! grep -q 'HTTP 404' v_err; then
+                echo "::error::Não deu para consultar a tag v$CLI_NOW: $(cat v_err)"; exit 1
               fi
               if [[ -n "$V_SHA" && "$V_SHA" != "$GITHUB_SHA" ]]; then
                 # A versão foi reservada por um release completo de outro commit, que publica esse CLI.
