@@ -5,18 +5,30 @@ O workflow [`release.yml`](../.github/workflows/release.yml) compila o **APK And
 | Quando | O que acontece |
 | - | - |
 | Pull request que mexe em `app/`, `bridge/` ou `scripts/` | Gera o APK e o `.tgz` do CLI como *artifacts* do run (aba Actions) |
-| Push de uma tag `v*` | Gera tudo e cria um **GitHub Release** com o APK e o `.tgz`; publica o CLI no npm via Trusted Publishing |
-| Push de uma tag `cli-v*` (ex.: `cli-v0.1.0`) | Só publica o CLI no npm, sem compilar o APK nem criar Release |
-| Manual (Actions > Build e release > Run workflow) | Gera os artifacts (APK com a chave de debug), sem publicar nada, mesmo se você escolher uma tag |
+| Push na `main` que **muda a versão** em `app/app.json` | Release completo: APK, **GitHub Release** (o workflow cria a tag `v<versão>`) e CLI no npm |
+| Push na `main` com uma versão de `bridge/package.json` que **ainda não está no npm** | Publica só o CLI no npm e cria a tag `cli-v<versão>` |
+| Push na `main` sem versão nova | Nada é publicado |
+| Push de uma tag `v*` ou `cli-v*` feita à mão | Mesmo efeito: completo (`v*`) ou só o CLI (`cli-v*`) |
+| Manual (Actions > Build e release > Run workflow) | Campo **release**: `nenhum` só gera os artifacts; `cli` publica o CLI; `completo` faz o release completo com a versão do `app/app.json`. Publicação manual só a partir da `main` |
+
+As tags criadas pelo próprio workflow não disparam outro run, então nada é publicado duas vezes.
 
 ## Publicar uma versão
+
+O jeito mais simples é não criar tag nenhuma: suba a versão num PR e faça o merge.
+
+- **Release completo (APK + CLI):** mude `expo.version` em `app/app.json` (e, por consistência, `version` em `app/package.json` e `bridge/package.json`). No merge, o workflow cria a tag `v<versão>` e o Release.
+- **Só o CLI:** mude `version` em `bridge/package.json`. No merge, o workflow publica no npm e cria a tag `cli-v<versão>`.
+- **Republicar a versão atual sem mudar nada:** Actions > Build e release > Run workflow na `main`, com release `completo` ou `cli`.
+
+Ainda dá para criar a tag à mão, se preferir:
 
 ```bash
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-A versão vem da tag (aplicada no app e no CLI pelo `scripts/set-version.mjs`). Tags com hífen (ex.: `v0.2.0-beta.1`) viram *pre-release* e vão para a tag `next` do npm. O `versionCode` do Android é o número do run, então sempre cresce.
+No release completo, a versão (da tag ou do `app.json`) é aplicada no app e no CLI pelo `scripts/set-version.mjs`. Versões com hífen (ex.: `0.2.0-beta.1`) viram *pre-release* e vão para a tag `next` do npm. O `versionCode` do Android é o número do run, então sempre cresce.
 
 ## Publicar o CLI no npm (para `npm install -g @hadagalberto.junior/agentrelay`)
 
@@ -52,7 +64,7 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
 
 3. Opcional, mas recomendado: na mesma página, em **Publishing access**, marque *Require two-factor authentication and disallow tokens*. O Trusted Publishing continua funcionando.
 
-Da próxima tag em diante a publicação é automática. Numa tag `v*` o npm é publicado num job próprio, logo que o CLI fica pronto, sem esperar o APK. O passo do npm não bloqueia o Release: depois de cada tag, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @hadagalberto.junior/agentrelay version`. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
+Daí em diante a publicação é automática. No release completo o npm é publicado num job próprio, logo que o CLI fica pronto, sem esperar o APK. O passo do npm não bloqueia o Release: depois de cada publicação, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @hadagalberto.junior/agentrelay version`. Se nada for publicado pelo workflow em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
 
 Alternativa: se existir o secret `NPM_TOKEN`, o workflow usa esse token (serve para a primeira publicação sem passar pelo PC). Apague-o depois de cadastrar o Trusted Publisher.
 
@@ -60,7 +72,7 @@ Enquanto o pacote não está no npm, o CLI instala pelo link do Release: `npm in
 
 ## Chave de assinatura do APK (recomendado)
 
-Sem configuração, o APK sai assinado com a chave de debug do template. A chave do projeto só é usada em builds de tag; APKs de PR sempre usam a de debug. Ele instala normalmente, mas qualquer pessoa tem essa chave. Para assinar com uma chave sua (e poder publicar na Play Store no futuro):
+Sem configuração, o APK sai assinado com a chave de debug do template. A chave do projeto só é usada em releases completos; APKs de PR sempre usam a de debug. Ele instala normalmente, mas qualquer pessoa tem essa chave. Para assinar com uma chave sua (e poder publicar na Play Store no futuro):
 
 1. Gere a keystore uma vez, no seu PC (precisa de um JDK):
 

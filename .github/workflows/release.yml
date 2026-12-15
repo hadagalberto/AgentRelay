@@ -7,10 +7,24 @@
 # Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD existirem, o APK é assinado com a sua
 # chave. Sem eles, sai assinado com a chave de debug do template. Veja docs/releases.md.
+# Builds e releases (runners padrão do GitHub são gratuitos em repositório público).
+#  - Pull request que mexe no app ou no bridge: gera o APK e o pacote do CLI como artifacts.
+#  - Push na main (release automático, sem precisar criar tag à mão):
+#      * mudou a versão em app/app.json → release completo: APK + GitHub Release (cria a tag v<versão>)
+#        + CLI no npm.
+#      * a versão de bridge/package.json ainda não está no npm → publica só o CLI e cria a tag cli-v<versão>.
+#  - Tag v* / cli-v* enviada à mão: mesmo comportamento (completo / só CLI).
+#  - Manual: Actions > Build e release > Run workflow, com "release" = nenhum, cli ou completo.
+# As tags criadas pelo próprio workflow (GITHUB_TOKEN) não disparam outro run, então não há publicação dupla.
+#
+# Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD existirem, o APK de release é assinado com a sua
+# chave. Sem eles, sai assinado com a chave de debug do template. Veja docs/releases.md.
 name: Build e release
 
 on:
   push:
+    branches: [main]
     # v*: release completo (APK + CLI). cli-v*: só publica o CLI no npm, sem esperar o Android.
     tags: ["v*", "cli-v*"]
   pull_request:
@@ -20,42 +34,103 @@ on:
       - "scripts/**"
       - ".github/workflows/release.yml"
   workflow_dispatch:
+    inputs:
+      release:
+        description: "O que publicar (só na main). nenhum = só gera os artifacts"
+        type: choice
+        default: nenhum
+        options: [nenhum, cli, completo]
 
 permissions:
   contents: read
 
 concurrency:
-  # Manual e push nunca se cancelam entre si (um build manual não interrompe a publicação de uma tag).
   group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Só PRs cancelam o run anterior; uma publicação nunca é interrompida no meio.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   version:
+    # Decide o modo do run: none (nada a fazer), dev (artifacts), cli (só npm) ou full (APK + Release + npm).
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      mode: ${{ steps.v.outputs.mode }}
+      tag: ${{ steps.v.outputs.tag }}
+      create_tag: ${{ steps.v.outputs.create_tag }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          app_version() { node -p 'require("./app/app.json").expo.version'; }
+          cli_version() { node -p 'require("./bridge/package.json").version'; }
+          tag_exists() { gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" >/dev/null 2>&1; }
+          on_npm() { [ -n "$(npm view "@hadagalberto.junior/agentrelay@$1" version 2>/dev/null)" ]; }
+
+          MODE=dev; TAG=""; CREATE_TAG=false
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+            MODE=full; VERSION="${GITHUB_REF_NAME#v}"; TAG="$GITHUB_REF_NAME"
           elif [[ "$GITHUB_REF" == refs/tags/cli-v* ]]; then
-            VERSION="${GITHUB_REF_NAME#cli-v}"
-          else
-            VERSION="$(node -p 'require("./app/app.json").expo.version')-dev.${GITHUB_RUN_NUMBER}"
+            MODE=cli; VERSION="${GITHUB_REF_NAME#cli-v}"; TAG="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Push na main: release automático quando a versão muda.
+            MODE=none
+            APP_NOW="$(app_version)"
+            APP_BEFORE=""
+            if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE" 2>/dev/null; then
+              APP_BEFORE="$(git show "$BEFORE:app/app.json" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).expo.version' 2>/dev/null || true)"
+            fi
+            CLI_NOW="$(cli_version)"
+            if [[ "$APP_NOW" != "$APP_BEFORE" ]] && ! tag_exists "v$APP_NOW"; then
+              MODE=full; VERSION="$APP_NOW"; TAG="v$APP_NOW"
+            elif ! on_npm "$CLI_NOW" && ! tag_exists "cli-v$CLI_NOW"; then
+              MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"; CREATE_TAG=true
+            else
+              echo "Nenhuma versão nova (app $APP_NOW, CLI $CLI_NOW); nada a publicar."
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$INPUT_RELEASE" != nenhum && -n "$INPUT_RELEASE" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::Publicação manual só a partir da main (escolhido: $GITHUB_REF_NAME)."
+              exit 1
+            fi
+            if [[ "$INPUT_RELEASE" == completo ]]; then
+              MODE=full; VERSION="$(app_version)"; TAG="v$VERSION"
+            else
+              MODE=cli; VERSION="$(cli_version)"; TAG="cli-v$VERSION"; CREATE_TAG=true
+            fi
+            if tag_exists "$TAG"; then
+              if [[ "$MODE" == full ]]; then
+                echo "::error::A tag $TAG já existe. Suba a versão em app/app.json antes de publicar de novo."
+                exit 1
+              fi
+              CREATE_TAG=false
+            fi
           fi
-          # Valida antes de qualquer job usar a versão.
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Versão inválida: $VERSION (use tags como v1.2.3 ou v1.2.3-beta.1)"
+
+          if [[ "$MODE" == dev ]]; then
+            VERSION="$(app_version)-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          if [[ "$MODE" != none ]] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Versão inválida: $VERSION (use x.y.z ou x.y.z-beta.1)"
             exit 1
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Versão: $VERSION"
+          {
+            echo "version=$VERSION"
+            echo "mode=$MODE"
+            echo "tag=$TAG"
+            echo "create_tag=$CREATE_TAG"
+          } >> "$GITHUB_OUTPUT"
+          echo "Modo: $MODE | versão: ${VERSION:-} | tag: ${TAG:-}"
 
   android:
     needs: version
-    if: ${{ !startsWith(github.ref, 'refs/tags/cli-v') }}
+    if: needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -93,8 +168,9 @@ jobs:
         working-directory: app/android
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Assinar (chave do projeto em tags, se configurada)
+      - name: Assinar (chave do projeto em releases, se configurada)
         env:
+          MODE: ${{ needs.version.outputs.mode }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -104,8 +180,8 @@ jobs:
           mkdir -p ../dist
           APK=android/app/build/outputs/apk/release/app-release.apk
           OUT="../dist/AgentRelay-${VERSION}.apk"
-          # A chave oficial só assina push de tag; PRs e execuções manuais (mesmo sobre tag) usam a chave de debug.
-          if [ -n "$KEYSTORE_B64" ] && [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+          # A chave oficial só assina releases completos; PRs e builds de teste usam a chave de debug.
+          if [ -n "$KEYSTORE_B64" ] && [[ "$MODE" == full ]]; then
             BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" sign \
@@ -117,7 +193,7 @@ jobs:
             rm -f "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" verify --print-certs "$OUT" | head -3
           else
-            echo "::warning::APK assinado com a chave de debug (build fora de tag ou secrets não configurados)."
+            echo "::warning::APK assinado com a chave de debug (build de teste ou secrets não configurados)."
             cp "$APK" "$OUT"
           fi
           ls -lh ../dist
@@ -130,6 +206,7 @@ jobs:
 
   cli:
     needs: version
+    if: needs.version.outputs.mode != 'none'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -160,12 +237,12 @@ jobs:
 
   npm:
     # Publica o CLI assim que ele fica pronto, sem esperar o APK. Uma falha aqui não impede o Release.
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/cli-v'))
+    if: needs.version.outputs.mode == 'cli' || needs.version.outputs.mode == 'full'
     needs: [version, cli]
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
-      contents: read
+      contents: write # só para criar a tag cli-v* depois de publicar
       id-token: write
     outputs:
       cli_mismatch: ${{ steps.npm.outputs.cli_mismatch }}
@@ -216,6 +293,18 @@ jobs:
           TAG=latest
           [[ "$VERSION" == *-* ]] && TAG=next
           npm publish "$TGZ" --access public --provenance --tag "$TAG"
+      - name: Criar a tag do CLI
+        if: needs.version.outputs.create_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "A tag $TAG já existe."
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null
+            echo "Tag $TAG criada em $GITHUB_SHA."
+          fi
 
   release:
     # Só publica em push de tag v*; execução manual (mesmo escolhendo uma tag) apenas gera os artefatos.
@@ -238,6 +327,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           CLI_MISMATCH: ${{ needs.npm.outputs.cli_mismatch }}
         run: |
@@ -246,7 +336,7 @@ jobs:
             echo "::warning::O .tgz difere do que está no npm; o Release sai sem o CLI."
             rm -f dist/*.tgz
           fi
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$TGZ")"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$TGZ")"
           if [ "$CLI_MISMATCH" = true ]; then URL="@hadagalberto.junior/agentrelay@${VERSION}"; fi
           cat > notes.md <<EOF
           ## Instalação
@@ -260,18 +350,20 @@ jobs:
           **Android:** baixe e instale o \`AgentRelay-${VERSION}.apk\` abaixo.
           EOF
           # Se o release já existe (workflow repetido), só reenvia os arquivos.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          if gh release view "$TAG" >/dev/null 2>&1; then
             if [ "$HAS_KEY" = true ]; then
-              gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+              gh release upload "$TAG" dist/* --clobber
             else
               # Sem a chave oficial, não substitui um APK já publicado por um assinado com a chave de debug.
               echo "::warning::Keystore indisponível; mantendo o APK já publicado e reenviando só o CLI."
-              gh release upload "$GITHUB_REF_NAME" dist/*.tgz --clobber
+              gh release upload "$TAG" dist/*.tgz --clobber
             fi
           else
-            gh release create "$GITHUB_REF_NAME" dist/* \
-              --title "AgentRelay $GITHUB_REF_NAME" \
+            # Cria a tag no commit deste run, se ela ainda não existe (release automático/manual).
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "AgentRelay $TAG" \
               --notes-file notes.md \
               --generate-notes \
-              $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+              $([[ "$TAG" == *-* ]] && echo --prerelease)
           fi
