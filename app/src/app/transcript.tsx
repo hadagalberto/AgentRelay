@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Timeline } from "@/components/Timeline";
 import { Button, PulseDot } from "@/components/ui";
 import type { ChatEvent, SessionInfo } from "@/lib/protocol";
-import { conn, useStore } from "@/lib/store";
+import { conn, ConnectionError, useStore } from "@/lib/store";
 import { makeStyles, useColors } from "@/lib/theme";
 
 /**
@@ -36,6 +36,12 @@ export default function Transcript() {
       setEvents([]);
       Alert.alert("Erro", String(e?.message ?? e));
     };
+    // Bridge antigo (sem "follow"), provider sem suporte ou arquivo que sumiu: carrega uma vez, sem ao vivo.
+    const loadOnce = async () => {
+      if (!alive || !c) return;
+      const evs = await c.call<ChatEvent[]>("transcript", { accountId, nativeId });
+      if (alive) setEvents(evs);
+    };
     (async () => {
       c = conn(hostId);
       try {
@@ -50,16 +56,16 @@ export default function Transcript() {
               return fresh.length ? [...cur, ...fresh] : cur;
             });
           },
-          onError() {
-            if (alive) setLive(false);
+          onError(e) {
+            if (!alive) return;
+            setLive(false);
+            // Recusa depois de reconectar: mesmo tratamento da recusa inicial.
+            if (!(e instanceof ConnectionError)) loadOnce().catch(fail);
           },
         });
       } catch {
-        // Bridge antigo (sem "follow") ou provider sem suporte: carrega uma vez, sem ao vivo.
         // (Sem conexão o follow não falha: fica registrado e recomeça quando o PC voltar.)
-        if (!alive) return;
-        const evs = await c.call<ChatEvent[]>("transcript", { accountId, nativeId });
-        if (alive) setEvents(evs);
+        await loadOnce();
       }
     })().catch(fail);
     return () => {
