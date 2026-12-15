@@ -133,8 +133,6 @@ function writeConfigFile(cfg: BridgeConfig) {
 /** Idade a partir da qual um lock de outra máquina, ou sem dono legível, é tido como abandonado. */
 export const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
-/** Uma operação no config leva milissegundos; um lock local com o PID vivo há mais que isso é de outro programa. */
-const LOCK_LOCAL_MAX_MS = 10 * 60_000;
 /** O .break fica só alguns milissegundos; mais velho que isso, o recuperador morreu no meio. */
 const BREAK_STALE_MS = 10_000;
 
@@ -212,10 +210,10 @@ function snapshot(lock: string): (LockSnapshot & { mtimeMs: number }) | undefine
 
 function isReclaimable(s: { raw: string; mtimeMs: number }) {
   const owner = parseOwner(s.raw);
-  const age = Date.now() - s.mtimeMs;
-  // Nesta máquina: dono morto, ou PID "vivo" há tempo demais (PID reaproveitado por outro programa).
-  if (owner && owner.host === hostname()) return !pidAlive(owner.pid) || age > LOCK_LOCAL_MAX_MS;
-  return age > LOCK_STALE_MS;
+  // Nesta máquina, só o PID morto libera o lock: a idade não distingue um processo suspenso de um
+  // PID reaproveitado. Nesse caso raro, o erro de "travado" mostra o PID e o arquivo para apagar à mão.
+  if (owner && owner.host === hostname()) return !pidAlive(owner.pid);
+  return Date.now() - s.mtimeMs > LOCK_STALE_MS;
 }
 
 /** Tenta recuperar um lock abandonado. Nunca apaga um lock que não seja exatamente o observado. */
@@ -254,6 +252,16 @@ function ownsLock(lock: string, me: LockOwner) {
   }
 }
 
+function lockedMessage(lock: string) {
+  const owner = parseOwner(snapshot(lock)?.raw ?? "");
+  const who = owner ? ` (PID ${owner.pid} em ${owner.host})` : "";
+  return (
+    `Config travado por outro processo${who}: ${lock}\n` +
+    `Se nenhum comando do agentrelay está rodando (o PID pode ter sido reaproveitado por outro programa), ` +
+    `apague esse arquivo e o ${lock}.break, se existir, e rode de novo.`
+  );
+}
+
 /** Exclusão entre processos para ler-modificar-gravar o config. */
 function withConfigLock<T>(fn: (save: (cfg: BridgeConfig) => void) => T): T {
   const lock = lockPath();
@@ -262,7 +270,7 @@ function withConfigLock<T>(fn: (save: (cfg: BridgeConfig) => void) => T): T {
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (!tryCreateLock(lock, me)) {
     reclaimIfStale(lock);
-    if (Date.now() > deadline) throw new Error(`Config travado por outro processo: ${lock}`);
+    if (Date.now() > deadline) throw new Error(lockedMessage(lock));
     sleepSync(50);
   }
   const save = (cfg: BridgeConfig) => {
