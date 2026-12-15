@@ -128,25 +128,38 @@ function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): Reac
 }
 
 // Cada trecho para no próximo delimitador do mesmo tipo, então a busca é linear mesmo com muitos "[" ou "*" sem par.
-// Rótulos de link aceitam escapes (\[, \]). Um "[" depois de um número ímpar de "\" está escapado e não abre link;
-// o lookbehind só volta pelas barras imediatamente antes do "[", então a busca continua linear.
+// O primeiro grupo é um escape de pontuação ("\*", "\[", "\\"): como a busca anda da esquerda para a direita,
+// ele é consumido antes que o caractere escapado possa abrir negrito, itálico ou link.
 const INLINE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|((?<!(?:^|[^\\])(?:\\\\)*\\)\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+  /(\\[!-/:-@[-`{-~])|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+
+const unescape = (t: string) => t.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 function inline(s: string, styles: Styles): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let k = 0;
+  let plain = "";
+  const flush = () => {
+    if (plain) out.push(plain);
+    plain = "";
+  };
   for (const m of s.matchAll(INLINE)) {
     const idx = m.index ?? 0;
-    if (idx > last) out.push(s.slice(last, idx));
+    if (idx > last) plain += s.slice(last, idx);
     const tok = m[0];
-    if (m[1]) out.push(<Text key={k++} style={styles.inlineCode}>{tok.slice(1, -1)}</Text>);
-    else if (m[2] || m[3]) out.push(<Text key={k++} style={styles.bold}>{tok.slice(2, -2)}</Text>);
-    else if (m[4]) out.push(<Text key={k++} style={styles.italic}>{tok.slice(1, -1)}</Text>);
+    last = idx + tok.length;
+    if (m[1]) {
+      plain += tok[1];
+      continue;
+    }
+    flush();
+    if (m[2]) out.push(<Text key={k++} style={styles.inlineCode}>{tok.slice(1, -1)}</Text>);
+    else if (m[3] || m[4]) out.push(<Text key={k++} style={styles.bold}>{unescape(tok.slice(2, -2))}</Text>);
+    else if (m[5]) out.push(<Text key={k++} style={styles.italic}>{unescape(tok.slice(1, -1))}</Text>);
     else {
-      const link = m[5] ? tok.match(/^\[((?:[^\]\\]|\\.)+)\]\(([^)]+)\)$/) : null;
-      const label = link ? link[1].replace(/\\([[\]\\])/g, "$1") : tok;
+      const link = m[6] ? tok.match(/^\[((?:[^\]\\]|\\.)+)\]\(([^)]+)\)$/) : null;
+      const label = link ? unescape(link[1]) : tok;
       const url = link ? link[2] : tok;
       out.push(
         <Text key={k++} style={styles.link} onPress={() => Linking.openURL(url).catch(() => undefined)}>
@@ -154,9 +167,9 @@ function inline(s: string, styles: Styles): ReactNode[] {
         </Text>,
       );
     }
-    last = idx + tok.length;
   }
-  if (last < s.length) out.push(s.slice(last));
+  if (last < s.length) plain += s.slice(last);
+  flush();
   return out;
 }
 
