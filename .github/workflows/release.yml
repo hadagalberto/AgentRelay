@@ -438,7 +438,8 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-          CLI_MISMATCH: ${{ needs.npm.outputs.cli_mismatch }}
+          # Se o job npm falhou antes de comparar com o registro, o .tgz não é confiável: trata como divergente.
+          CLI_MISMATCH: ${{ (needs.npm.result == 'failure' || needs.npm.outputs.cli_mismatch == 'true') && 'true' || '' }}
         run: |
           TGZ="$(ls dist/*.tgz)"
           if [ "$CLI_MISMATCH" = true ]; then
