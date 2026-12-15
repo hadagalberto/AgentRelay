@@ -10,7 +10,7 @@
     "backgroundColor": "#0F1115",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.agentrelay.app",
+      "bundleIdentifier": "com.hadagalberto.agentrelay",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
@@ -18,7 +18,7 @@
       }
     },
     "android": {
-      "package": "dev.agentrelay.app",
+      "package": "com.hadagalberto.agentrelay",
       "adaptiveIcon": {
         "backgroundColor": "#0F1115",
         "foregroundImage": "./assets/android-icon-foreground.png",

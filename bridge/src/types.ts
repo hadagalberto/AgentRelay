@@ -25,6 +25,13 @@ export interface AccountConfig {
    * Padrão false: as variáveis são removidas para usar o login da assinatura.
    */
   useApiKey?: boolean;
+  /**
+   * Origens de sessões externas que pertencem a esta conta, como o CLI grava em
+   * `entrypoint` na transcrição: "cli", "claude-desktop", "claude-vscode"...
+   * Serve quando duas contas gravam o histórico na mesma pasta (ex.: Desktop numa conta
+   * e CLI em outra, ambos em ~/.claude). Vazio = sessões da própria pasta.
+   */
+  sources?: string[];
 }
 
 export interface ProjectConfig {
@@ -116,6 +123,8 @@ export interface HistoryItem {
   updatedAt: number;
   /** Arquivo da sessão mudou há pouco: provavelmente ainda aberta no CLI/Desktop. */
   active?: boolean;
+  /** De onde a sessão foi aberta (entrypoint da transcrição), ex.: "cli", "claude-desktop". */
+  source?: string;
 }
 
 /** Acompanhamento ao vivo (somente leitura) de uma sessão aberta fora do AgentRelay. */

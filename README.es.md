@@ -1,6 +1,11 @@
 <div align="center">
 
-# AgentRelay
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="branding/logo-horizontal-claro.png">
+  <img alt="AgentRelay" src="branding/logo-horizontal-escuro.png" width="360">
+</picture>
+</h1>
 
 **Controla desde el móvil los agentes de programación que se ejecutan en tu ordenador, en varias cuentas a la vez.**
 
@@ -110,12 +115,15 @@ Descarga el APK de la [última release](https://github.com/hadagalberto/AgentRel
 | `agentrelay accounts` | Lista las cuentas y el estado de su sesión |
 | `agentrelay account add [nombre] [--dir carpeta] [--default]` | Añade una cuenta (`--default` usa `~/.claude`) |
 | `agentrelay account remove <id>` | Quita la cuenta de AgentRelay (conserva el perfil de Claude) |
+| `agentrelay account sources [id] [orígenes]` | Muestra qué app grabó cada sesión, o asigna orígenes (`cli`, `claude-desktop`, `claude-vscode`) a una cuenta |
 | `agentrelay login <id>` | Inicia sesión en una cuenta (abre el navegador) |
 | `agentrelay project add <carpeta>` / `remove <carpeta>` | Gestiona los accesos directos a carpetas de la app |
 | `agentrelay --config <archivo>` | Usa otro archivo de configuración |
 | `agentrelay --version` / `--help` | Versión y ayuda |
 
 Las cuentas nuevas se guardan en `~/.claude-<id>`. Si ya usas una segunda cuenta con `CLAUDE_CONFIG_DIR`, el asistente la encuentra, o puedes indicarla con `agentrelay account add "Trabajo" --dir <carpeta>`.
+
+Claude Desktop y el CLI guardan el historial en `~/.claude/projects` aunque usen cuentas distintas. Si una cuenta corre en Desktop y otra en el CLI, indícale a AgentRelay cuál es cuál: `agentrelay account sources personal claude-desktop`. Las sesiones abiertas desde la app siempre conservan la cuenta elegida.
 
 ## Configuración
 
