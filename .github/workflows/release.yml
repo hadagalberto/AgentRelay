@@ -7,10 +7,24 @@
 # Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD existirem, o APK é assinado com a sua
 # chave. Sem eles, sai assinado com a chave de debug do template. Veja docs/releases.md.
+# Builds e releases (runners padrão do GitHub são gratuitos em repositório público).
+#  - Pull request que mexe no app ou no bridge: gera o APK e o pacote do CLI como artifacts.
+#  - Push na main (release automático, sem precisar criar tag à mão):
+#      * mudou a versão em app/app.json → release completo: APK + GitHub Release (cria a tag v<versão>)
+#        + CLI no npm.
+#      * a versão de bridge/package.json ainda não está no npm → publica só o CLI e cria a tag cli-v<versão>.
+#  - Tag v* / cli-v* enviada à mão: mesmo comportamento (completo / só CLI).
+#  - Manual: Actions > Build e release > Run workflow, com "release" = nenhum, cli ou completo.
+# As tags criadas pelo próprio workflow (GITHUB_TOKEN) não disparam outro run, então não há publicação dupla.
+#
+# Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD existirem, o APK de release é assinado com a sua
+# chave. Sem eles, sai assinado com a chave de debug do template. Veja docs/releases.md.
 name: Build e release
 
 on:
   push:
+    branches: [main]
     # v*: release completo (APK + CLI). cli-v*: só publica o CLI no npm, sem esperar o Android.
     tags: ["v*", "cli-v*"]
   pull_request:
@@ -20,42 +34,137 @@ on:
       - "scripts/**"
       - ".github/workflows/release.yml"
   workflow_dispatch:
+    inputs:
+      release:
+        description: "O que publicar (só na main). nenhum = só gera os artifacts"
+        type: choice
+        default: nenhum
+        options: [nenhum, cli, completo]
 
 permissions:
   contents: read
 
 concurrency:
-  # Manual e push nunca se cancelam entre si (um build manual não interrompe a publicação de uma tag).
-  group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # PRs: um grupo por PR, e o run novo cancela o anterior. Demais eventos: um grupo por commit,
+  # para nenhum run de publicação ser cancelado nem substituído na fila por outro push.
+  # Despachos também separam pelo modo pedido, para um "nenhum" não tomar o lugar de uma publicação na fila.
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}-${{ inputs.release || 'auto' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   version:
+    # Decide o modo do run: none (nada a fazer), dev (artifacts), cli (só npm) ou full (APK + Release + npm).
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      mode: ${{ steps.v.outputs.mode }}
+      tag: ${{ steps.v.outputs.tag }}
+      create_tag: ${{ steps.v.outputs.create_tag }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [[ "$GITHUB_REF" == refs/tags/cli-v* ]]; then
-            VERSION="${GITHUB_REF_NAME#cli-v}"
-          else
-            VERSION="$(node -p 'require("./app/app.json").expo.version')-dev.${GITHUB_RUN_NUMBER}"
+          app_version() { node -p 'require("./app/app.json").expo.version'; }
+          cli_version() { node -p 'require("./bridge/package.json").version'; }
+          tag_exists() { gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" >/dev/null 2>&1; }
+          on_npm() { [ -n "$(npm view "@hadagalberto.junior/agentrelay@$1" version 2>/dev/null)" ]; }
+          # Uma tag cli-v* que já existe em outro commit não é movida; só avisa para o mantenedor conferir a origem.
+          warn_cli_tag() {
+            local sha; sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/$1" --jq .sha 2>/dev/null || true)"
+            if [[ -n "$sha" && "$sha" != "$GITHUB_SHA" ]]; then
+              echo "::warning::A tag $1 já existe em $sha, mas o pacote sai deste commit ($GITHUB_SHA). A tag não será movida; confira a origem."
+            fi
+          }
+
+          MODE=dev; TAG=""; CREATE_TAG=false
+          # Execução manual nunca usa os ramos de tag: "nenhum" vira dev e cli/completo exigem a main.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$GITHUB_REF" == refs/tags/v* ]]; then
+            MODE=full; VERSION="${GITHUB_REF_NAME#v}"; TAG="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$GITHUB_REF" == refs/tags/cli-v* ]]; then
+            MODE=cli; VERSION="${GITHUB_REF_NAME#cli-v}"; TAG="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Push na main: release automático quando a versão muda.
+            MODE=none
+            APP_NOW="$(app_version)"
+            APP_BEFORE=""
+            if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE" 2>/dev/null; then
+              APP_BEFORE="$(git show "$BEFORE:app/app.json" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).expo.version' 2>/dev/null || true)"
+            fi
+            CLI_NOW="$(cli_version)"
+            if [[ "$APP_NOW" != "$APP_BEFORE" ]] && ! tag_exists "v$APP_NOW"; then
+              MODE=full; VERSION="$APP_NOW"; TAG="v$APP_NOW"
+            elif ! on_npm "$CLI_NOW"; then
+              # Também cobre uma tag cli-v* que já existe mas cuja publicação falhou.
+              # Só um 404 da ref confirma "sem reserva"; qualquer outro erro interrompe em vez de publicar às cegas.
+              V_SHA=""
+              if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v$CLI_NOW" >/dev/null 2>v_err; then
+                if ! V_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/v$CLI_NOW" --jq .sha)"; then
+                  echo "::error::A tag v$CLI_NOW existe, mas não deu para ler o commit dela."; exit 1
+                fi
+              elif ! grep -q 'HTTP 404' v_err; then
+                echo "::error::Não deu para consultar a tag v$CLI_NOW: $(cat v_err)"; exit 1
+              fi
+              if [[ -n "$V_SHA" && "$V_SHA" != "$GITHUB_SHA" ]]; then
+                # A versão foi reservada por um release completo de outro commit, que publica esse CLI.
+                echo "::warning::CLI $CLI_NOW reservado pelo release v$CLI_NOW ($V_SHA); este commit não publica. Suba a versão do bridge."
+              else
+                MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"
+                if tag_exists "$TAG"; then warn_cli_tag "$TAG"; else CREATE_TAG=true; fi
+              fi
+            else
+              echo "Nenhuma versão nova (app $APP_NOW, CLI $CLI_NOW); nada a publicar."
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$INPUT_RELEASE" != nenhum && -n "$INPUT_RELEASE" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::Publicação manual só a partir da main (escolhido: $GITHUB_REF_NAME)."
+              exit 1
+            fi
+            if [[ "$INPUT_RELEASE" == completo ]]; then
+              MODE=full; VERSION="$(app_version)"; TAG="v$VERSION"
+            else
+              MODE=cli; VERSION="$(cli_version)"; TAG="cli-v$VERSION"; CREATE_TAG=true
+            fi
+            if tag_exists "$TAG"; then
+              if [[ "$MODE" == full ]]; then
+                # Refazer um release só vale no mesmo commit da tag (ex.: um run que falhou no meio).
+                TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/$TAG" --jq .sha)"
+                if [[ "$TAG_SHA" != "$GITHUB_SHA" ]]; then
+                  echo "::error::A tag $TAG já existe em outro commit ($TAG_SHA). Suba a versão em app/app.json para publicar de novo."
+                  exit 1
+                fi
+                echo "A tag $TAG já aponta para este commit; o release será refeito/completado."
+              else
+                warn_cli_tag "$TAG"
+              fi
+              CREATE_TAG=false
+            fi
           fi
-          # Valida antes de qualquer job usar a versão.
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Versão inválida: $VERSION (use tags como v1.2.3 ou v1.2.3-beta.1)"
+
+          if [[ "$MODE" == dev ]]; then
+            VERSION="$(app_version)-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          if [[ "$MODE" != none ]] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Versão inválida: $VERSION (use x.y.z ou x.y.z-beta.1)"
             exit 1
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Versão: $VERSION"
+          {
+            echo "version=$VERSION"
+            echo "mode=$MODE"
+            echo "tag=$TAG"
+            echo "create_tag=$CREATE_TAG"
+          } >> "$GITHUB_OUTPUT"
+          echo "Modo: $MODE | versão: ${VERSION:-} | tag: ${TAG:-}"
 
   android:
-    needs: version
-    if: ${{ !startsWith(github.ref, 'refs/tags/cli-v') }}
+    # Espera a reserva da tag: um commit que perdeu a reserva não assina APK com a chave oficial.
+    needs: [version, reserve-tag]
+    if: ${{ !cancelled() && (needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'dev') && needs.reserve-tag.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -93,8 +202,9 @@ jobs:
         working-directory: app/android
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Assinar (chave do projeto em tags, se configurada)
+      - name: Assinar (chave do projeto em releases, se configurada)
         env:
+          MODE: ${{ needs.version.outputs.mode }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -104,8 +214,8 @@ jobs:
           mkdir -p ../dist
           APK=android/app/build/outputs/apk/release/app-release.apk
           OUT="../dist/AgentRelay-${VERSION}.apk"
-          # A chave oficial só assina push de tag; PRs e execuções manuais (mesmo sobre tag) usam a chave de debug.
-          if [ -n "$KEYSTORE_B64" ] && [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+          # A chave oficial só assina releases completos; PRs e builds de teste usam a chave de debug.
+          if [ -n "$KEYSTORE_B64" ] && [[ "$MODE" == full ]]; then
             BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" sign \
@@ -117,7 +227,7 @@ jobs:
             rm -f "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" verify --print-certs "$OUT" | head -3
           else
-            echo "::warning::APK assinado com a chave de debug (build fora de tag ou secrets não configurados)."
+            echo "::warning::APK assinado com a chave de debug (build de teste ou secrets não configurados)."
             cp "$APK" "$OUT"
           fi
           ls -lh ../dist
@@ -130,6 +240,7 @@ jobs:
 
   cli:
     needs: version
+    if: needs.version.outputs.mode != 'none'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -158,10 +269,39 @@ jobs:
           path: dist/*.tgz
           if-no-files-found: error
 
+  reserve-tag:
+    # Release completo vindo da main (push ou despacho): reserva a tag v* neste commit antes de
+    # publicar qualquer coisa, para o npm não aceitar a versão de um run que o Release recusaria.
+    if: needs.version.outputs.mode == 'full' && !startsWith(github.ref, 'refs/tags/')
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Reservar a tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "Tag $TAG reservada em $GITHUB_SHA."
+            exit 0
+          fi
+          if ! TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"; then
+            echo "::error::Não deu para criar nem consultar a tag $TAG."
+            exit 1
+          fi
+          if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::A tag $TAG já existe em $TAG_SHA, não neste commit ($GITHUB_SHA). Nada será publicado."
+            exit 1
+          fi
+          echo "A tag $TAG já aponta para este commit."
+
   npm:
     # Publica o CLI assim que ele fica pronto, sem esperar o APK. Uma falha aqui não impede o Release.
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/cli-v'))
-    needs: [version, cli]
+    # Em release completo da main, só publica depois de a tag v* estar reservada neste commit.
+    if: ${{ !cancelled() && needs.cli.result == 'success' && (needs.version.outputs.mode == 'cli' || needs.version.outputs.mode == 'full') && needs.reserve-tag.result != 'failure' }}
+    needs: [version, cli, reserve-tag]
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
@@ -169,6 +309,8 @@ jobs:
       id-token: write
     outputs:
       cli_mismatch: ${{ steps.npm.outputs.cli_mismatch }}
+      on_npm: ${{ steps.npm.outputs.on_npm }}
+      published: ${{ steps.npm.outputs.published }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -190,7 +332,8 @@ jobs:
           # Com Trusted Publishing não há token. O NPM_TOKEN só é usado se existir
           # (por exemplo, na primeira publicação, antes de o pacote existir no npm).
           if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
-          TGZ="$(ls dist/*.tgz)"
+          # O "./" é obrigatório: "dist/x.tgz" seria lido como o repositório GitHub "dist/x.tgz".
+          TGZ="$(ls ./dist/*.tgz)"
           if ! VIEW_ERR="$(npm view @hadagalberto.junior/agentrelay name 2>&1 >/dev/null)"; then
             if ! grep -q E404 <<<"$VIEW_ERR"; then
               echo "::warning::Não deu para consultar o npm; a publicação não foi verificada. $VIEW_ERR"
@@ -198,6 +341,7 @@ jobs:
             fi
             if [ -z "$NPM_TOKEN" ]; then
               echo "::notice::O pacote @hadagalberto.junior/agentrelay ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
+              echo "skipped=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
@@ -211,16 +355,70 @@ jobs:
               exit 1
             fi
             echo "::notice::@hadagalberto.junior/agentrelay@${VERSION} já está no npm com o mesmo tarball; pulando."
+            echo "on_npm=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # "latest" só avança: uma versão menor que a estável atual sai com a dist-tag "legacy".
           TAG=latest
-          [[ "$VERSION" == *-* ]] && TAG=next
-          npm publish "$TGZ" --access public --provenance --tag "$TAG"
+          if [[ "$VERSION" == *-* ]]; then
+            TAG=next
+          else
+            CURRENT="$(npm view @hadagalberto.junior/agentrelay dist-tags.latest 2>/dev/null || true)"
+            if [ -n "$CURRENT" ] && [ "$CURRENT" != "$VERSION" ] &&
+               [ "$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)" = "$CURRENT" ]; then
+              echo "::notice::$VERSION é menor que a latest ($CURRENT); publicando com a dist-tag legacy."
+              TAG=legacy
+            fi
+          fi
+          if npm publish "$TGZ" --access public --provenance --tag "$TAG"; then
+            { echo "on_npm=true"; echo "published=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A publicação falhou: se outro run publicou a mesma versão com outros bytes, o Release não anexa este .tgz.
+          AFTER="$(npm view "@hadagalberto.junior/agentrelay@${VERSION}" dist.integrity 2>/dev/null || true)"
+          LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
+          if [ -n "$AFTER" ] && [ "$AFTER" != "$LOCAL" ]; then
+            echo "::error::Outra publicação de ${VERSION} chegou antes com outro conteúdo."
+            echo "cli_mismatch=true" >> "$GITHUB_OUTPUT"
+          elif [ "$AFTER" = "$LOCAL" ]; then
+            echo "on_npm=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            # Integridade desconhecida depois de uma falha: não dá para garantir que o .tgz bate com o npm.
+            echo "::warning::Não deu para confirmar ${VERSION} no npm depois da falha; o Release sai sem o CLI."
+            echo "cli_mismatch=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit 1
+
+  cli-tag:
+    # Separado do npm para a permissão de escrita no repositório não ficar no job que publica.
+    # Só quando este run publicou: uma versão que já estava no npm pode ter saído de outro commit.
+    if: ${{ !cancelled() && needs.version.outputs.create_tag == 'true' && needs.npm.outputs.published == 'true' }}
+    needs: [version, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Criar a tag do CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha 2>/dev/null)"; then
+            if [ "$SHA" != "$GITHUB_SHA" ]; then
+              echo "::warning::A tag $TAG já existe em $SHA, não no commit publicado ($GITHUB_SHA)."
+            else
+              echo "A tag $TAG já existe neste commit."
+            fi
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null
+            echo "Tag $TAG criada em $GITHUB_SHA."
+          fi
 
   release:
-    # Só publica em push de tag v*; execução manual (mesmo escolhendo uma tag) apenas gera os artefatos.
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.android.result == 'success' && needs.cli.result == 'success' }}
-    needs: [version, android, cli, npm]
+    # Só em release completo (tag v*, mudança de versão na main ou manual "completo").
+    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.cli.result == 'success' && needs.reserve-tag.result != 'failure' }}
+    needs: [version, android, cli, npm, reserve-tag]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -238,15 +436,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-          CLI_MISMATCH: ${{ needs.npm.outputs.cli_mismatch }}
+          # Se o job npm falhou antes de comparar com o registro, o .tgz não é confiável: trata como divergente.
+          CLI_MISMATCH: ${{ (needs.npm.result == 'failure' || needs.npm.outputs.cli_mismatch == 'true') && 'true' || '' }}
         run: |
           TGZ="$(ls dist/*.tgz)"
           if [ "$CLI_MISMATCH" = true ]; then
             echo "::warning::O .tgz difere do que está no npm; o Release sai sem o CLI."
             rm -f dist/*.tgz
           fi
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$TGZ")"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$TGZ")"
           if [ "$CLI_MISMATCH" = true ]; then URL="@hadagalberto.junior/agentrelay@${VERSION}"; fi
           cat > notes.md <<EOF
           ## Instalação
@@ -260,18 +460,65 @@ jobs:
           **Android:** baixe e instale o \`AgentRelay-${VERSION}.apk\` abaixo.
           EOF
           # Se o release já existe (workflow repetido), só reenvia os arquivos.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Só substitui arquivos se a tag aponta para este commit; senão o Release é de outro build.
+            TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"
+            if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error::O Release $TAG é do commit $TAG_SHA, não deste ($GITHUB_SHA). Nada foi enviado."
+              exit 1
+            fi
+            if [ "$CLI_MISMATCH" = true ]; then
+              # Tira do Release um .tgz antigo com a mesma versão, que já não bate com o npm,
+              # e troca a instrução de instalação para o pacote do npm.
+              ASSET="$(basename "$TGZ")"
+              if ! ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"; then
+                echo "::error::Não deu para listar os assets do Release $TAG; confira se $ASSET (diverge do npm) ainda está lá."
+                CLEANUP_FAILED=true
+              elif grep -qxF "$ASSET" <<<"$ASSETS"; then
+                if gh release delete-asset "$TAG" "$ASSET" -y; then
+                  echo "::warning::$ASSET removido do Release (diverge do npm)."
+                else
+                  echo "::error::Não deu para remover $ASSET do Release; remova à mão (diverge do npm)."
+                  CLEANUP_FAILED=true
+                fi
+              fi
+              # Troca só a linha de instalação; o resto das notas fica como está.
+              if BODY="$(gh release view "$TAG" --json body --jq .body)" &&
+                 printf '%s\n' "$BODY" | sed "s#npm install -g https://[^ ]*/${ASSET}#npm install -g ${URL}#" > notes-edit.md &&
+                 gh release edit "$TAG" --notes-file notes-edit.md; then :; else
+                echo "::error::Não deu para atualizar as notas do Release $TAG."; CLEANUP_FAILED=true
+              fi
+            fi
             if [ "$HAS_KEY" = true ]; then
-              gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-            else
+              gh release upload "$TAG" dist/* --clobber
+            elif [ "$CLI_MISMATCH" != true ]; then
               # Sem a chave oficial, não substitui um APK já publicado por um assinado com a chave de debug.
               echo "::warning::Keystore indisponível; mantendo o APK já publicado e reenviando só o CLI."
-              gh release upload "$GITHUB_REF_NAME" dist/*.tgz --clobber
+              gh release upload "$TAG" dist/*.tgz --clobber
+            else
+              echo "::warning::Keystore indisponível e CLI divergente do npm; nada a reenviar."
             fi
+            # A limpeza não impede o envio do APK, mas o job falha para não parecer concluída.
+            if [ "${CLEANUP_FAILED:-}" = true ]; then exit 1; fi
           else
-            gh release create "$GITHUB_REF_NAME" dist/* \
-              --title "AgentRelay $GITHUB_REF_NAME" \
+            # Reserva a tag neste commit antes do Release (criação atômica). Se ela já existe,
+            # só segue quando aponta para este commit; a tag nunca é movida.
+            if ! gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null 2>&1; then
+              if ! TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"; then
+                echo "::error::Não deu para criar nem consultar a tag $TAG. Nada foi publicado."
+                exit 1
+              fi
+              if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+                echo "::error::A tag $TAG já existe em $TAG_SHA, não neste commit ($GITHUB_SHA). Nada foi publicado."
+                exit 1
+              fi
+            fi
+            # Se o Release falhar daqui em diante, a tag fica neste commit: refaça com
+            # Run workflow → completo na main (aceito porque a tag aponta para o mesmo commit).
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "AgentRelay $TAG" \
               --notes-file notes.md \
               --generate-notes \
-              $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+              $([[ "$TAG" == *-* ]] && echo --prerelease)
           fi
