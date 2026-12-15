@@ -189,11 +189,46 @@ function tryCreateLock(lock: string, me: LockOwner): boolean {
     linkSync(tmp, lock);
     return true;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    // Volume sem hard links (FAT/exFAT, alguns compartilhamentos de rede): cai para O_EXCL + escrita.
+    if (code && NO_HARDLINK.has(code)) return createLockInPlace(lock, me);
     throw e;
   } finally {
-    rmSync(tmp, { force: true });
+    // Sobra de temporário não muda o resultado da aquisição.
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      /* ignora */
+    }
   }
+}
+
+const NO_HARDLINK = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EMLINK"]);
+
+/** Plano B sem hard link: cria com O_EXCL e grava o dono logo em seguida. */
+function createLockInPlace(lock: string, me: LockOwner): boolean {
+  let fd: number;
+  try {
+    fd = openSync(lock, "wx", 0o600);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  }
+  try {
+    writeFileSync(fd, JSON.stringify(me), "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+  } catch (e) {
+    try {
+      closeSync(fd);
+    } catch {
+      /* já fechado */
+    }
+    rmSync(lock, { force: true });
+    throw e;
+  }
+  return true;
 }
 
 interface LockSnapshot {

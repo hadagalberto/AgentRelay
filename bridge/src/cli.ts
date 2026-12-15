@@ -203,6 +203,7 @@ async function setup() {
   const cfg = loadConfig();
 
   // 1. Contas que já existem no PC
+  const offered = new Set<string>(); // contas cujo login já foi oferecido nesta execução
   console.log(c.bold("1. Contas do Claude Code"));
   for (const dir of discoverProfiles()) {
     const profileDir = dir || undefined;
@@ -229,12 +230,21 @@ async function setup() {
       console.log(c.yellow("   Outro comando cadastrou esta pasta agora há pouco; mantendo o cadastro dele."));
       continue;
     }
+    if (!auth.loggedIn) offered.add(acc.id);
     if (!auth.loggedIn && (await confirm("   Fazer login agora?", true))) {
       closePrompt();
       await login(acc);
     }
   }
   for (const a of cfg.accounts) console.log(`   • ${a.name} ${c.dim(a.profileDir ?? "~/.claude")}`);
+  // Conta salva num setup anterior que foi interrompido antes do login: oferece o login de novo.
+  for (const a of cfg.accounts) {
+    if (a.provider !== "claude" || offered.has(a.id) || authStatus(a).loggedIn) continue;
+    if (await confirm(`   ${a.name} ainda não fez login. Fazer agora?`, true)) {
+      closePrompt();
+      await login(a);
+    }
+  }
 
   while (
     await confirm(
