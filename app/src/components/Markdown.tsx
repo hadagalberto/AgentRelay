@@ -128,9 +128,10 @@ function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): Reac
 }
 
 // Cada trecho para no próximo delimitador do mesmo tipo, então a busca é linear mesmo com muitos "[" ou "*" sem par.
-// Rótulos de link aceitam escapes (\[, \]); um "[" escapado nunca abre link, o que mantém a busca linear.
+// Rótulos de link aceitam escapes (\[, \]). Um "[" depois de um número ímpar de "\" está escapado e não abre link;
+// o lookbehind só volta pelas barras imediatamente antes do "[", então a busca continua linear.
 const INLINE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|((?<!\\)\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|((?<!(?:^|[^\\])(?:\\\\)*\\)\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
 
 function inline(s: string, styles: Styles): ReactNode[] {
   const out: ReactNode[] = [];
