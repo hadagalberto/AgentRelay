@@ -7,7 +7,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { constants as fsConstants, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { constants as fsConstants, closeSync, readFileSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { JsonlTail } from "./tail.js";
@@ -72,14 +72,19 @@ export function readTranscriptSource(file: string): string | undefined {
  * uma sessão que outra conta gravou (ex.: sessão do Desktop em ~/.claude retomada por uma
  * conta com pasta própria). Não sobrescreve uma cópia que já exista.
  */
-export function importTranscript(fromDir: string, toDir: string, nativeId: string): boolean {
+export function importTranscript(fromDir: string, toDir: string, nativeId: string, canonical = false): boolean {
   const src = findTranscriptFile(fromDir, nativeId);
   if (!src) return false;
   const dest = join(toDir, "projects", basename(dirname(src)), `${nativeId}.jsonl`);
-  // Cópia já existente e em dia: mantém. Se a original mudou depois (a sessão continuou na
-  // outra conta), atualiza a cópia para retomar do ponto certo.
-  if (existsSync(dest) && Math.floor(statSync(dest).mtimeMs) >= Math.floor(statSync(src).mtimeMs)) return true;
+  const had = existsSync(dest);
+  // Sem `canonical`: mantém uma cópia já existente e em dia. Com `canonical`, o chamador já
+  // escolheu `fromDir` como a cópia atual (newestCopyDir) e o destino passa a refletir ela.
+  if (had && !canonical && Math.floor(statSync(dest).mtimeMs) >= Math.floor(statSync(src).mtimeMs)) return true;
+  if (had && readFileSync(dest).equals(readFileSync(src))) return true;
   mkdirSync(dirname(dest), { recursive: true });
+  // A cópia que vai ser substituída pode ter mensagens próprias: guarda um backup ao lado
+  // (o SDK só lê <id>.jsonl, então o .bak não aparece como sessão).
+  if (had) copyFileSync(dest, `${dest}.${Date.now()}.bak`, fsConstants.COPYFILE_EXCL);
   // Copia para um temporário e renomeia: uma interrupção nunca deixa um .jsonl parcial no destino.
   const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
   try {

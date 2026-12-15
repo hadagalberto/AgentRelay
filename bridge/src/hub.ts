@@ -301,7 +301,7 @@ export class Hub extends EventEmitter {
       const from = this.withSessionDir(account, params.resumeNativeId);
       if (from !== account) {
         try {
-          importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId);
+          importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId, true);
         } catch (e) {
           this.sessions.delete(id);
           throw new Error(`Não consegui copiar a sessão para a pasta da conta "${accountId}": ${(e as Error).message}`);

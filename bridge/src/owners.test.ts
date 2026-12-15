@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { DATA_DIR } from "./config.js";
 import { newestCopyDir, ownersPathFor } from "./hub.js";
@@ -129,6 +129,15 @@ test("importTranscript atualiza a cópia quando a original mudou depois", async 
   utimesSync(src, later, later);
   importTranscript(shared, own, id);
   assert.equal(readFileSync(dest, "utf8"), "a\nc\n");
+  // canônica explícita: substitui mesmo com horário igual e guarda backup da anterior
+  writeFileSync(dest, "own\n");
+  utimesSync(dest, later, later);
+  importTranscript(shared, own, id, true);
+  assert.equal(readFileSync(dest, "utf8"), "a\nc\n");
+  const baks = readdirSync(dirname(dest)).filter((f) => f.startsWith(`${id}.jsonl.`) && f.endsWith(".bak"));
+  // uma de cada substituição: "b" (original mais nova) e "own" (canônica explícita)
+  const kept = baks.map((f) => readFileSync(join(dirname(dest), f), "utf8")).sort();
+  assert.deepEqual(kept, ["b\n", "own\n"]);
 });
 
 test("ownersPathFor separa os vínculos de cada config", () => {
