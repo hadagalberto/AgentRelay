@@ -167,6 +167,11 @@ jobs:
     if: ${{ !cancelled() && (needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'dev') && needs.reserve-tag.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # IDs reais do AdMob (lidos por app/app.config.js e embutidos pelo Metro). Sem os secrets,
+      # o build usa os IDs de teste do Google.
+      ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
+      EXPO_PUBLIC_ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
     defaults:
       run:
         working-directory: app

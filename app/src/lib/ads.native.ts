@@ -1,4 +1,4 @@
-// AdMob (conta hadagalberto.tec). Antes de qualquer anúncio, pede o consentimento do
+// AdMob (IDs reais só no build de release; veja app/app.config.js). Antes de qualquer anúncio, pede o consentimento do
 // usuário pelo UMP do Google (obrigatório na UE/Reino Unido e em alguns estados dos EUA)
 // e só inicializa o SDK se o consentimento permitir.
 import mobileAds, { AdsConsent, AdsConsentPrivacyOptionsRequirementStatus, TestIds } from "react-native-google-mobile-ads";
@@ -7,8 +7,12 @@ import { create } from "zustand";
 
 export const useAds = create<{ ready: boolean; privacyOptions: boolean }>(() => ({ ready: false, privacyOptions: false }));
 
-/** Em desenvolvimento usa os blocos de teste do Google, para não gerar cliques inválidos. */
-export const BANNER_UNIT_ID = __DEV__ ? TestIds.ADAPTIVE_BANNER : "ca-app-pub-7290497423353678/9632846690";
+/**
+ * O bloco real chega no build de release (secret EXPO_PUBLIC_ADMOB_BANNER_ID, embutido pelo Metro).
+ * Em desenvolvimento, forks e builds sem o secret, usa o bloco de teste do Google.
+ */
+const RELEASE_BANNER_ID = process.env.EXPO_PUBLIC_ADMOB_BANNER_ID;
+export const BANNER_UNIT_ID = !__DEV__ && RELEASE_BANNER_ID ? RELEASE_BANNER_ID : TestIds.ADAPTIVE_BANNER;
 
 /** Ainda sem App ID do AdMob para iOS: lá o SDK não pode ser inicializado. */
 const SUPPORTED = Platform.OS === "android";
