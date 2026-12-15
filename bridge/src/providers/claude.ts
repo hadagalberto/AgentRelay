@@ -85,7 +85,7 @@ export function importTranscript(fromDir: string, toDir: string, nativeId: strin
   mkdirSync(dirname(dest), { recursive: true });
   // A cópia que vai ser substituída pode ter mensagens próprias: guarda um backup ao lado
   // (o SDK só lê <id>.jsonl, então o .bak não aparece como sessão).
-  if (had) copyFileSync(dest, `${dest}.${Date.now()}.bak`, fsConstants.COPYFILE_EXCL);
+  if (had) copyFileSync(dest, `${dest}.${Date.now()}.${randomBytes(4).toString("hex")}.bak`, fsConstants.COPYFILE_EXCL);
   // Copia para um temporário e renomeia: uma interrupção nunca deixa um .jsonl parcial no destino.
   const tmp = `${dest}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   let created = false;
