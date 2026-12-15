@@ -1,23 +1,24 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { compactDiff, diffStats, lineDiff, type DiffLine } from "@/lib/diff";
 import type { ChatEvent } from "@/lib/protocol";
-import { alpha, colors, mono } from "@/lib/theme";
+import { alpha, makeStyles, mono, useColors } from "@/lib/theme";
 
-const ICONS: Record<string, string> = {
-  Bash: "›_",
-  Read: "◧",
-  Write: "✚",
-  Edit: "✎",
-  MultiEdit: "✎",
-  NotebookEdit: "✎",
-  Glob: "⌕",
-  Grep: "⌕",
-  WebFetch: "◍",
-  WebSearch: "◍",
-  Task: "◈",
-  Agent: "◈",
-  TodoWrite: "☑",
+const ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  Bash: "terminal-outline",
+  Read: "document-text-outline",
+  Write: "document-outline",
+  Edit: "create-outline",
+  MultiEdit: "create-outline",
+  NotebookEdit: "create-outline",
+  Glob: "search-outline",
+  Grep: "search-outline",
+  WebFetch: "globe-outline",
+  WebSearch: "globe-outline",
+  Task: "git-network-outline",
+  Agent: "git-network-outline",
+  TodoWrite: "checkbox-outline",
 };
 
 function parseInput(ev: ChatEvent): Record<string, any> | undefined {
@@ -47,6 +48,8 @@ function editDiff(name: string | undefined, input?: Record<string, any>): DiffLi
 
 /** Uma chamada de ferramenta: linha compacta que abre o detalhe (diff, comando, saída). */
 export function ToolCall({ ev, result }: { ev: ChatEvent; result?: ChatEvent }) {
+  const styles = useStyles();
+  const colors = useColors();
   const [open, setOpen] = useState(false);
   const name = ev.toolName ?? ev.text?.split(" ")[0];
   const input = useMemo(() => parseInput(ev), [ev]);
@@ -59,7 +62,7 @@ export function ToolCall({ ev, result }: { ev: ChatEvent; result?: ChatEvent }) 
     <Pressable onPress={() => setOpen(!open)} style={[styles.box, failed && { borderColor: alpha(colors.danger, 0.5) }]}>
       <View style={styles.head}>
         <View style={[styles.icon, failed && { backgroundColor: alpha(colors.danger, 0.15) }]}>
-          <Text style={[styles.iconText, failed && { color: colors.danger }]}>{ICONS[name ?? ""] ?? "⚙"}</Text>
+          <Ionicons name={ICONS[name ?? ""] ?? "construct-outline"} size={14} color={failed ? colors.danger : colors.muted} />
         </View>
         <Text style={styles.name}>{name}</Text>
         <Text style={styles.target} numberOfLines={open ? 3 : 1}>
@@ -73,7 +76,7 @@ export function ToolCall({ ev, result }: { ev: ChatEvent; result?: ChatEvent }) 
         {!result ? (
           <ActivityIndicator size="small" color={colors.muted} />
         ) : (
-          <Text style={{ color: failed ? colors.danger : colors.ok, fontSize: 13 }}>{failed ? "✕" : "✓"}</Text>
+          <Ionicons name={failed ? "close" : "checkmark"} size={15} color={failed ? colors.danger : colors.ok} />
         )}
       </View>
       {open ? (
@@ -100,12 +103,14 @@ function describe(name: string | undefined, ev: ChatEvent, input?: Record<string
   return rest ?? "";
 }
 
-function Code({ text, color = colors.text, max = 80 }: { text: string; color?: string; max?: number }) {
+function Code({ text, color, max = 80 }: { text: string; color?: string; max?: number }) {
+  const styles = useStyles();
+  const colors = useColors();
   const lines = text.split("\n");
   const shown = lines.length > max ? [...lines.slice(0, max), `… mais ${lines.length - max} linha(s)`].join("\n") : text;
   return (
     <ScrollView horizontal style={styles.code} showsHorizontalScrollIndicator={false}>
-      <Text style={[styles.codeText, { color }]} selectable>
+      <Text style={[styles.codeText, { color: color ?? colors.text }]} selectable>
         {shown}
       </Text>
     </ScrollView>
@@ -113,6 +118,8 @@ function Code({ text, color = colors.text, max = 80 }: { text: string; color?: s
 }
 
 function DiffView({ lines }: { lines: DiffLine[] }) {
+  const styles = useStyles();
+  const colors = useColors();
   const rows = useMemo(() => compactDiff(lines).slice(0, 150), [lines]);
   return (
     <ScrollView horizontal style={styles.code} showsHorizontalScrollIndicator={false}>
@@ -136,7 +143,7 @@ function DiffView({ lines }: { lines: DiffLine[] }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   box: { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 10, padding: 8, marginVertical: 3 },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   icon: {
@@ -153,4 +160,4 @@ const styles = StyleSheet.create({
   stats: { fontSize: 12, fontFamily: mono },
   code: { backgroundColor: colors.codeBg, borderRadius: 8, padding: 8 },
   codeText: { fontSize: 12, lineHeight: 17, fontFamily: mono },
-});
+}));

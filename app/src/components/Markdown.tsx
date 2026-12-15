@@ -1,13 +1,15 @@
 import { memo, type ReactNode } from "react";
-import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
-import { colors, mono } from "@/lib/theme";
+import { Linking, ScrollView, Text, View } from "react-native";
+import { makeStyles, mono, useColors, type Palette } from "@/lib/theme";
 
 /**
  * Markdown leve para as respostas do agente: títulos, listas, citações, blocos de código,
  * `código`, **negrito**, *itálico* e links. Sem dependências nativas.
  */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <View style={{ gap: 6 }}>{parseBlocks(text).map(renderBlock)}</View>;
+  const styles = useStyles();
+  const colors = useColors();
+  return <View style={{ gap: 6 }}>{parseBlocks(text).map((b, i) => renderBlock(b, i, styles, colors))}</View>;
 });
 
 type Block =
@@ -73,7 +75,9 @@ function parseBlocks(src: string): Block[] {
   return out;
 }
 
-function renderBlock(b: Block, i: number): ReactNode {
+type Styles = ReturnType<typeof useStyles>;
+
+function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): ReactNode {
   switch (b.t) {
     case "code":
       return (
@@ -89,7 +93,7 @@ function renderBlock(b: Block, i: number): ReactNode {
     case "h":
       return (
         <Text key={i} style={[styles.text, styles.h, b.level <= 2 && styles.h1]} selectable>
-          {inline(b.text)}
+          {inline(b.text, styles)}
         </Text>
       );
     case "li":
@@ -97,7 +101,7 @@ function renderBlock(b: Block, i: number): ReactNode {
         <View key={i} style={[styles.li, { paddingLeft: b.indent * 14 }]}>
           <Text style={[styles.text, styles.marker]}>{b.marker}</Text>
           <Text style={[styles.text, { flex: 1 }]} selectable>
-            {inline(b.text)}
+            {inline(b.text, styles)}
           </Text>
         </View>
       );
@@ -105,7 +109,7 @@ function renderBlock(b: Block, i: number): ReactNode {
       return (
         <View key={i} style={styles.quote}>
           <Text style={[styles.text, { color: colors.muted }]} selectable>
-            {inline(b.text)}
+            {inline(b.text, styles)}
           </Text>
         </View>
       );
@@ -114,7 +118,7 @@ function renderBlock(b: Block, i: number): ReactNode {
     default:
       return (
         <Text key={i} style={styles.text} selectable>
-          {inline(b.text)}
+          {inline(b.text, styles)}
         </Text>
       );
   }
@@ -122,7 +126,7 @@ function renderBlock(b: Block, i: number): ReactNode {
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
 
-function inline(s: string): ReactNode[] {
+function inline(s: string, styles: Styles): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let k = 0;
@@ -149,7 +153,7 @@ function inline(s: string): ReactNode[] {
   return out;
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   text: { color: colors.text, fontSize: 15, lineHeight: 22 },
   h: { fontWeight: "700", fontSize: 16, marginTop: 4 },
   h1: { fontSize: 18 },
@@ -164,4 +168,4 @@ const styles = StyleSheet.create({
   bold: { fontWeight: "700" },
   italic: { fontStyle: "italic" },
   link: { color: colors.info, textDecorationLine: "underline" },
-});
+}));

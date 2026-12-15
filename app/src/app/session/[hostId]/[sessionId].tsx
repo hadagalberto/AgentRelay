@@ -1,5 +1,6 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import {
   Alert,
@@ -8,7 +9,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -16,10 +16,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PermissionCard, type Decision } from "@/components/PermissionCard";
 import { Timeline } from "@/components/Timeline";
-import { PulseDot } from "@/components/ui";
+import { StatusIcon } from "@/components/SessionRow";
 import { PERMISSION_MODES, type ChatEvent, type PermissionMode } from "@/lib/protocol";
 import { conn, sessionKey, useStore } from "@/lib/store";
-import { alpha, colors, providerLabel, shortPath, statusInfo } from "@/lib/theme";
+import { alpha, makeStyles, providerLabel, shortPath, statusInfo, useColors } from "@/lib/theme";
 
 const EMPTY: ChatEvent[] = [];
 
@@ -27,6 +27,8 @@ const EMPTY: ChatEvent[] = [];
 const QUICK_REPLIES = ["Pode continuar", "Rode os testes", "Faça o commit", "Resuma o que mudou"];
 
 export default function SessionScreen() {
+  const styles = useStyles();
+  const colors = useColors();
   const { hostId, sessionId } = useLocalSearchParams<{ hostId: string; sessionId: string }>();
   const key = sessionKey(hostId, sessionId);
   const session = useStore((s) => s.hostState[hostId]?.sessions[sessionId]);
@@ -61,7 +63,7 @@ export default function SessionScreen() {
     );
   }
 
-  const st = statusInfo[session.status];
+  const st = statusInfo(colors)[session.status];
   const busy = session.status === "running" || session.status === "starting" || session.status === "waiting_input";
   const ended = session.status === "closed" || session.status === "error";
   const mode = PERMISSION_MODES.find((m) => m.mode === (session.permissionMode ?? "default"));
@@ -126,15 +128,15 @@ export default function SessionScreen() {
             </View>
           ),
           headerRight: () => (
-            <Pressable onPress={close} hitSlop={10}>
-              <Text style={{ color: colors.danger, fontWeight: "600" }}>Encerrar</Text>
+            <Pressable onPress={close} hitSlop={10} accessibilityLabel="Encerrar sessão" style={styles.headerBtn}>
+              <Ionicons name="stop-circle-outline" size={22} color={colors.muted} />
             </Pressable>
           ),
         }}
       />
-      <View style={[styles.strip, { borderBottomColor: alpha(account?.color ?? colors.accent, 0.5) }]}>
-        <PulseDot color={st.color} active={session.status === "running" || session.status === "starting"} size={7} />
-        <Text style={[styles.stripText, { color: st.color, fontWeight: "700" }]}>{st.label}</Text>
+      <View style={styles.strip}>
+        <StatusIcon status={session.pendingPermissions.length ? "waiting_input" : session.status} colors={colors} />
+        <Text style={[styles.stripText, { color: st.color, fontWeight: "600" }]}>{st.label}</Text>
         <Text style={styles.stripText}>· {providerLabel[session.provider] ?? session.provider}</Text>
         {session.model ? <Text style={styles.stripText}>· {session.model}</Text> : null}
         {session.costUsd ? <Text style={[styles.stripText, { marginLeft: "auto" }]}>US$ {session.costUsd.toFixed(2)}</Text> : null}
@@ -169,22 +171,24 @@ export default function SessionScreen() {
             style={styles.input}
             value={text}
             onChangeText={setText}
-            placeholder={ended ? "Sessão encerrada" : !online ? "PC desconectado…" : busy ? "Mandar mensagem (entra na fila)…" : "Responder ao agente…"}
-            placeholderTextColor={colors.muted}
+            placeholder={ended ? "Sessão encerrada" : !online ? "PC desconectado…" : busy ? "Mandar mensagem (entra na fila)…" : "Continuar a conversa…"}
+            placeholderTextColor={colors.faint}
             multiline
             editable={!ended && online}
           />
           <View style={styles.composerBar}>
             <Pressable onPress={() => setModeOpen(true)} style={styles.modeBtn} disabled={ended} hitSlop={4}>
-              <Text style={styles.modeText}>⛨ {mode?.label ?? session.permissionMode}</Text>
+              <Ionicons name="shield-checkmark-outline" size={14} color={colors.muted} />
+              <Text style={styles.modeText}>{mode?.label ?? session.permissionMode}</Text>
             </Pressable>
             {busy ? (
               <Pressable
                 onPress={() => conn(hostId).call("interrupt", { sessionId }).catch(() => undefined)}
-                style={[styles.modeBtn, { borderColor: alpha(colors.danger, 0.5) }]}
+                style={[styles.modeBtn, { backgroundColor: alpha(colors.danger, 0.12) }]}
                 hitSlop={4}
               >
-                <Text style={[styles.modeText, { color: colors.danger }]}>■ Parar</Text>
+                <Ionicons name="stop" size={12} color={colors.danger} />
+                <Text style={[styles.modeText, { color: colors.danger }]}>Parar</Text>
               </Pressable>
             ) : null}
             <View style={{ flex: 1 }} />
@@ -192,8 +196,9 @@ export default function SessionScreen() {
               onPress={() => send()}
               disabled={!text.trim() || sending || ended}
               style={[styles.send, (!text.trim() || ended) && { backgroundColor: colors.cardAlt }]}
+              accessibilityLabel="Enviar"
             >
-              <Text style={[styles.sendText, (!text.trim() || ended) && { color: colors.muted }]}>↑</Text>
+              <Ionicons name="arrow-up" size={18} color={!text.trim() || ended ? colors.faint : colors.bg} />
             </Pressable>
           </View>
         </View>
@@ -216,37 +221,38 @@ export default function SessionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   gone: { color: colors.muted, textAlign: "center", marginTop: 48 },
   hTitle: { color: colors.text, fontWeight: "700", fontSize: 16 },
   hSub: { color: colors.muted, fontSize: 12 },
+  headerBtn: { padding: 4 },
   strip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     borderBottomWidth: 1,
+    borderBottomColor: colors.border,
     backgroundColor: colors.bg,
     flexWrap: "wrap",
   },
-  stripText: { color: colors.muted, fontSize: 12 },
-  inputBar: { backgroundColor: colors.bg, paddingHorizontal: 10, paddingTop: 6 },
+  stripText: { color: colors.muted, fontSize: 12.5 },
+  inputBar: { backgroundColor: colors.bg, paddingHorizontal: 12, paddingTop: 6 },
   quick: { gap: 8, paddingBottom: 8 },
-  quickBtn: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 7 },
-  quickText: { color: colors.text, fontSize: 13 },
-  composer: { backgroundColor: colors.card, borderRadius: 20, borderWidth: 1, borderColor: colors.border, padding: 8, gap: 6 },
+  quickBtn: { backgroundColor: colors.card, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 7 },
+  quickText: { color: colors.text, fontSize: 13.5 },
+  composer: { backgroundColor: colors.card, borderRadius: 22, borderWidth: 1, borderColor: colors.border, padding: 8, gap: 6 },
   composerBar: { flexDirection: "row", alignItems: "center", gap: 8 },
-  modeBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
-  modeText: { color: colors.muted, fontSize: 12, fontWeight: "600" },
-  input: { color: colors.text, paddingHorizontal: 6, paddingTop: 4, paddingBottom: 4, maxHeight: 140, fontSize: 15, minHeight: 36 },
-  send: { backgroundColor: colors.accent, width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-  sendText: { color: "#fff", fontSize: 18, fontWeight: "800" },
-  backdrop: { flex: 1, backgroundColor: "#0008", justifyContent: "flex-end" },
+  modeBtn: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.cardAlt, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
+  modeText: { color: colors.muted, fontSize: 12.5, fontWeight: "600" },
+  input: { color: colors.text, paddingHorizontal: 6, paddingTop: 4, paddingBottom: 4, maxHeight: 140, fontSize: 15.5, minHeight: 36 },
+  send: { backgroundColor: colors.text, width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  backdrop: { flex: 1, backgroundColor: "#00000088", justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.card, padding: 16, borderTopLeftRadius: 16, borderTopRightRadius: 16, gap: 4 },
   sheetTitle: { color: colors.text, fontWeight: "700", fontSize: 16, marginBottom: 8 },
   sheetItem: { paddingVertical: 10 },
   sheetLabel: { color: colors.text, fontSize: 15, fontWeight: "600" },
   sheetHint: { color: colors.muted, fontSize: 12 },
-});
+}));

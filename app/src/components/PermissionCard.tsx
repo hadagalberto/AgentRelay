@@ -1,8 +1,8 @@
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { PermissionRequest } from "@/lib/protocol";
-import { colors } from "@/lib/theme";
+import { alpha, makeStyles, mono, useColors } from "@/lib/theme";
 import { Button } from "./ui";
 
 export interface Decision {
@@ -14,6 +14,8 @@ export interface Decision {
 
 /** Pedido de permissão de ferramenta, ou pergunta do agente (AskUserQuestion). */
 export function PermissionCard({ req, onDecide }: { req: PermissionRequest; onDecide: (d: Decision) => Promise<void> }) {
+  const styles = useStyles();
+  const colors = useColors();
   const [busy, setBusy] = useState(false);
   const [showInput, setShowInput] = useState(false);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
@@ -53,7 +55,7 @@ export function PermissionCard({ req, onDecide }: { req: PermissionRequest; onDe
                 <Pressable
                   key={o.label}
                   onPress={() => toggle(q.question, o.label, q.multiSelect)}
-                  style={[styles.option, on && { borderColor: colors.info, backgroundColor: colors.info + "22" }]}
+                  style={[styles.option, on && { borderColor: colors.info, backgroundColor: alpha(colors.info, 0.13) }]}
                 >
                   <Text style={styles.optLabel}>
                     {q.multiSelect ? (on ? "☑ " : "☐ ") : on ? "◉ " : "○ "}
@@ -126,7 +128,7 @@ export function PermissionCard({ req, onDecide }: { req: PermissionRequest; onDe
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   card: {
     backgroundColor: colors.card,
     borderColor: colors.warn,
@@ -138,10 +140,10 @@ const styles = StyleSheet.create({
   },
   header: { color: colors.warn, fontSize: 12, fontWeight: "700", textTransform: "uppercase" },
   title: { color: colors.text, fontSize: 15, fontWeight: "600" },
-  summary: { color: colors.text, fontFamily: "monospace", fontSize: 13 },
+  summary: { color: colors.text, fontFamily: mono, fontSize: 13 },
   body: { color: colors.text, fontSize: 14, lineHeight: 20 },
   more: { color: colors.accent, fontSize: 12, marginTop: 4 },
-  code: { color: colors.muted, fontFamily: "monospace", fontSize: 12, marginTop: 6 },
+  code: { color: colors.muted, fontFamily: mono, fontSize: 12, marginTop: 6 },
   row: { flexDirection: "row", gap: 8, marginTop: 4 },
   option: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, gap: 2 },
   optLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
@@ -154,4 +156,4 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 14,
   },
-});
+}));

@@ -1,12 +1,14 @@
 import { memo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { ChatEvent } from "@/lib/protocol";
-import { alpha, colors } from "@/lib/theme";
+import { alpha, makeStyles, useColors } from "@/lib/theme";
 import { Markdown } from "./Markdown";
 import { ToolCall } from "./ToolCall";
 
 /** Um item da conversa. Ferramentas e raciocínio aparecem compactos e expandem ao toque. */
 export const EventItem = memo(function EventItem({ ev, result }: { ev: ChatEvent; result?: ChatEvent }) {
+  const styles = useStyles();
+  const colors = useColors();
   const [open, setOpen] = useState(false);
 
   switch (ev.kind) {
@@ -71,7 +73,7 @@ function formatDuration(ms: number) {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}min ${s % 60}s`;
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   bubble: { borderRadius: 16, paddingVertical: 10, paddingHorizontal: 14, marginVertical: 6, maxWidth: "86%" },
   user: { backgroundColor: colors.userBubble, alignSelf: "flex-end", borderBottomRightRadius: 4 },
   assistant: { marginVertical: 6, paddingHorizontal: 2 },
@@ -83,4 +85,4 @@ const styles = StyleSheet.create({
   thinkingText: { color: colors.muted, fontSize: 13, lineHeight: 19, fontStyle: "italic", borderLeftWidth: 2, borderLeftColor: colors.border, paddingLeft: 10 },
   resultRow: { flexDirection: "row", alignItems: "center", gap: 8, marginVertical: 10 },
   line: { flex: 1, height: 1, backgroundColor: colors.border },
-});
+}));

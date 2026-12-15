@@ -1,7 +1,7 @@
 import { memo, useMemo, useState, type ReactElement } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, Text, View } from "react-native";
 import type { ChatEvent } from "@/lib/protocol";
-import { colors } from "@/lib/theme";
+import { makeStyles } from "@/lib/theme";
 import { EventItem } from "./EventItem";
 
 type Row = { id: string; ev: ChatEvent } | { id: string; steps: ChatEvent[] };
@@ -78,6 +78,7 @@ const Steps = memo(function Steps({
   results: Map<string, ChatEvent>;
   live: boolean;
 }) {
+  const styles = useStyles();
   const [open, setOpen] = useState<boolean | null>(null);
   const expanded = open ?? live;
   const tools = steps.filter((s) => s.kind === "tool_use");
@@ -109,7 +110,7 @@ const Steps = memo(function Steps({
   );
 });
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   wrap: { marginVertical: 4 },
   head: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
   chev: { color: colors.muted, fontSize: 12, width: 10 },
@@ -117,4 +118,4 @@ const styles = StyleSheet.create({
   names: { color: colors.muted, fontSize: 12.5, flex: 1 },
   failed: { color: colors.danger, fontSize: 12, fontWeight: "600" },
   body: { borderLeftWidth: 2, borderLeftColor: colors.border, paddingLeft: 10, marginLeft: 4 },
-});
+}));

@@ -1,18 +1,20 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Timeline } from "@/components/Timeline";
 import { Button, PulseDot } from "@/components/ui";
 import type { ChatEvent, SessionInfo } from "@/lib/protocol";
 import { conn, useStore } from "@/lib/store";
-import { colors } from "@/lib/theme";
+import { makeStyles, useColors } from "@/lib/theme";
 
 /**
  * Mostra uma sessão do histórico do PC. Se ela ainda está aberta no terminal ou no Desktop,
  * acompanha ao vivo (só leitura) e permite assumi-la pelo celular.
  */
 export default function Transcript() {
+  const styles = useStyles();
+  const colors = useColors();
   const { hostId, accountId, nativeId, cwd, title } = useLocalSearchParams<{
     hostId: string;
     accountId: string;
@@ -109,7 +111,7 @@ export default function Transcript() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   footer: { padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card },
   note: { color: colors.muted, fontSize: 12 },
@@ -124,4 +126,4 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   liveText: { color: colors.muted, fontSize: 12 },
-});
+}));

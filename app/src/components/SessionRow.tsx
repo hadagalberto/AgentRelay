@@ -1,32 +1,38 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
+import type { SessionStatus } from "@/lib/protocol";
 import { conn, type SessionRef } from "@/lib/store";
-import { alpha, colors, providerLabel, shortPath, statusInfo, timeAgo } from "@/lib/theme";
-import { Avatar, PulseDot } from "./ui";
+import { alpha, makeStyles, shortPath, statusInfo, timeAgo, useColors, type Palette } from "@/lib/theme";
+
+/** Ícone de status à esquerda da linha, como no app do Cursor. */
+export function StatusIcon({ status, colors }: { status: SessionStatus; colors: Palette }) {
+  if (status === "running" || status === "starting") return <ActivityIndicator size="small" color={colors.info} style={{ width: 18 }} />;
+  const map: Record<string, [keyof typeof Ionicons.glyphMap, string]> = {
+    waiting_input: ["alert-circle", colors.warn],
+    idle: ["checkmark-circle", colors.ok],
+    error: ["close-circle", colors.danger],
+    closed: ["ellipse-outline", colors.faint],
+  };
+  const [name, color] = map[status] ?? ["ellipse-outline", colors.faint];
+  return <Ionicons name={name} size={18} color={color} style={{ width: 18 }} />;
+}
 
 /**
  * Uma sessão na lista. Quando há um único pedido de permissão simples, dá para
  * permitir ou negar ali mesmo, sem abrir a conversa.
  */
-export function SessionRow({
-  item,
-  onPress,
-  showHost,
-  first,
-}: {
-  item: SessionRef;
-  onPress: () => void;
-  showHost: boolean;
-  first?: boolean;
-}) {
+export function SessionRow({ item, onPress, showHost }: { item: SessionRef; onPress: () => void; showHost: boolean }) {
+  const styles = useStyles();
+  const colors = useColors();
   const { session: s, account } = item;
-  const st = statusInfo[s.status];
+  const st = statusInfo(colors)[s.status];
   const pending = s.pendingPermissions;
   const quick =
     pending.length === 1 && !pending[0].questions?.length && pending[0].toolName !== "ExitPlanMode" ? pending[0] : undefined;
-  const working = s.status === "running" || s.status === "starting";
   const [deciding, setDeciding] = useState(false);
+  const status: SessionStatus = pending.length ? "waiting_input" : s.status;
 
   const decide = async (allow: boolean) => {
     if (!quick) return;
@@ -41,32 +47,43 @@ export function SessionRow({
     }
   };
 
+  const meta = [
+    pending.length ? `${pending.length} pedido${pending.length > 1 ? "s" : ""}` : st.label,
+    account?.name ?? s.accountId,
+    showHost ? item.hostName : undefined,
+    shortPath(s.cwd),
+  ].filter(Boolean);
+
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, !first && styles.sep, pressed && { backgroundColor: colors.cardAlt }]}>
-      <Avatar name={account?.name ?? s.accountId} color={account?.color} />
-      <View style={{ flex: 1, gap: 3 }}>
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.card }]}>
+      <View style={styles.icon}>
+        <StatusIcon status={status} colors={colors} />
+      </View>
+      <View style={styles.body}>
         <View style={styles.top}>
           <Text style={styles.title} numberOfLines={1}>
             {s.title}
           </Text>
           <Text style={styles.time}>{timeAgo(s.updatedAt)}</Text>
         </View>
-        <Text style={styles.sub} numberOfLines={1}>
-          {account?.name ?? s.accountId}
-          {showHost ? ` · ${item.hostName}` : ""} · {shortPath(s.cwd)}
-        </Text>
+        <View style={styles.metaRow}>
+          {account?.color ? <View style={[styles.accDot, { backgroundColor: account.color }]} /> : null}
+          <Text style={styles.meta} numberOfLines={1}>
+            <Text style={pending.length ? { color: colors.warn, fontWeight: "600" } : undefined}>{meta[0]}</Text>
+            {meta.length > 1 ? ` · ${meta.slice(1).join(" · ")}` : ""}
+          </Text>
+        </View>
         {quick ? (
           <View style={styles.ask}>
-            <Text style={styles.askText} numberOfLines={2}>
-              <Text style={{ fontWeight: "700", color: colors.warn }}>{quick.toolName} </Text>
-              {quick.summary}
+            <Text style={styles.askText} numberOfLines={3}>
+              <Text style={{ fontWeight: "700" }}>{quick.toolName}</Text> {quick.summary}
             </Text>
             <View style={styles.askBtns}>
-              <Pressable disabled={deciding} onPress={() => decide(false)} style={[styles.askBtn, styles.deny]}>
-                <Text style={[styles.askBtnText, { color: colors.danger }]}>Negar</Text>
+              <Pressable disabled={deciding} onPress={() => decide(false)} style={({ pressed }) => [styles.askBtn, styles.deny, pressed && { opacity: 0.7 }]}>
+                <Text style={[styles.askBtnText, { color: colors.text }]}>Negar</Text>
               </Pressable>
-              <Pressable disabled={deciding} onPress={() => decide(true)} style={[styles.askBtn, styles.allow]}>
-                <Text style={[styles.askBtnText, { color: "#0B0D11" }]}>Permitir</Text>
+              <Pressable disabled={deciding} onPress={() => decide(true)} style={({ pressed }) => [styles.askBtn, styles.allow, pressed && { opacity: 0.8 }]}>
+                <Text style={[styles.askBtnText, { color: colors.bg }]}>Permitir</Text>
               </Pressable>
             </View>
           </View>
@@ -75,46 +92,27 @@ export function SessionRow({
             {s.lastText}
           </Text>
         ) : null}
-        <View style={styles.meta}>
-          <PulseDot color={st.color} active={working} size={7} />
-          <Text style={[styles.metaText, { color: st.color, fontWeight: "600" }]}>{st.label}</Text>
-          <Text style={styles.metaText}>· {providerLabel[s.provider] ?? s.provider}</Text>
-          {pending.length > 1 || (pending.length === 1 && !quick) ? (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{pending.length} pendente{pending.length > 1 ? "s" : ""}</Text>
-            </View>
-          ) : null}
-        </View>
       </View>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: "row", gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
-  sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  top: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 },
-  title: { color: colors.text, fontSize: 15.5, fontWeight: "700", flex: 1 },
-  time: { color: colors.muted, fontSize: 12 },
-  sub: { color: colors.muted, fontSize: 12.5 },
-  last: { color: colors.muted, fontSize: 13.5, lineHeight: 19 },
-  meta: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 2 },
-  metaText: { color: colors.muted, fontSize: 12 },
-  badge: { backgroundColor: alpha(colors.warn, 0.16), borderRadius: 9, paddingHorizontal: 8, paddingVertical: 1, marginLeft: "auto" },
-  badgeText: { color: colors.warn, fontSize: 11.5, fontWeight: "700" },
-  ask: {
-    backgroundColor: alpha(colors.warn, 0.08),
-    borderColor: alpha(colors.warn, 0.35),
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
-    gap: 8,
-    marginTop: 4,
-  },
-  askText: { color: colors.text, fontSize: 13, lineHeight: 18 },
+const useStyles = makeStyles((colors) => ({
+  row: { flexDirection: "row", gap: 12, paddingHorizontal: 16, paddingVertical: 11 },
+  icon: { paddingTop: 1 },
+  body: { flex: 1, gap: 3 },
+  top: { flexDirection: "row", alignItems: "baseline", gap: 8 },
+  title: { color: colors.text, fontSize: 16, fontWeight: "500", flex: 1 },
+  time: { color: colors.faint, fontSize: 12.5 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  accDot: { width: 6, height: 6, borderRadius: 3 },
+  meta: { color: colors.muted, fontSize: 13, flex: 1 },
+  last: { color: colors.faint, fontSize: 13.5, lineHeight: 19 },
+  ask: { backgroundColor: colors.card, borderRadius: 12, padding: 10, gap: 10, marginTop: 6, borderWidth: 1, borderColor: alpha(colors.warn, 0.35) },
+  askText: { color: colors.text, fontSize: 13.5, lineHeight: 19 },
   askBtns: { flexDirection: "row", gap: 8 },
-  askBtn: { flex: 1, borderRadius: 8, paddingVertical: 8, alignItems: "center" },
-  deny: { borderWidth: 1, borderColor: alpha(colors.danger, 0.5) },
-  allow: { backgroundColor: colors.ok },
-  askBtnText: { fontWeight: "700", fontSize: 13.5 },
-});
+  askBtn: { flex: 1, borderRadius: 10, paddingVertical: 9, alignItems: "center" },
+  deny: { backgroundColor: colors.cardAlt },
+  allow: { backgroundColor: colors.text },
+  askBtnText: { fontWeight: "600", fontSize: 14 },
+}));

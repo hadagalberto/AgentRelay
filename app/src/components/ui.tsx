@@ -1,7 +1,15 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
-import { alpha, colors } from "@/lib/theme";
+import { ActivityIndicator, Animated, Pressable, Text, View, type ViewStyle } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { alpha, makeStyles, useColors } from "@/lib/theme";
 
+export type IconName = keyof typeof Ionicons.glyphMap;
+
+/**
+ * Botões neutros, como no app do Cursor: o principal é sólido na cor do texto
+ * (branco no escuro, preto no claro); o secundário é uma superfície discreta.
+ */
 export function Button({
   title,
   onPress,
@@ -10,6 +18,7 @@ export function Button({
   loading,
   style,
   small,
+  icon,
 }: {
   title: string;
   onPress?: () => void;
@@ -18,9 +27,12 @@ export function Button({
   loading?: boolean;
   style?: ViewStyle;
   small?: boolean;
+  icon?: IconName;
 }) {
-  const bg =
-    kind === "primary" ? colors.accent : kind === "danger" ? colors.danger : kind === "secondary" ? colors.cardAlt : "transparent";
+  const styles = useStyles();
+  const colors = useColors();
+  const bg = kind === "primary" ? colors.text : kind === "secondary" ? colors.card : kind === "danger" ? alpha(colors.danger, 0.12) : "transparent";
+  const fg = kind === "primary" ? colors.bg : kind === "danger" ? colors.danger : kind === "ghost" ? colors.accent : colors.text;
   return (
     <Pressable
       onPress={onPress}
@@ -34,9 +46,12 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={colors.text} />
+        <ActivityIndicator color={fg} />
       ) : (
-        <Text style={[styles.btnText, small && { fontSize: 13 }, kind === "ghost" && { color: colors.accent }]}>{title}</Text>
+        <View style={styles.btnInner}>
+          {icon ? <Ionicons name={icon} size={small ? 15 : 17} color={fg} /> : null}
+          <Text style={[styles.btnText, small && { fontSize: 13.5 }, { color: fg }]}>{title}</Text>
+        </View>
       )}
     </Pressable>
   );
@@ -53,17 +68,19 @@ export function Chip({
   active?: boolean;
   onPress?: () => void;
 }) {
+  const styles = useStyles();
+  const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
-      style={[
+      style={({ pressed }) => [
         styles.chip,
-        { borderColor: active ? (color ?? colors.accent) : colors.border },
-        active && { backgroundColor: (color ?? colors.accent) + "33" },
+        active ? { backgroundColor: colors.text, borderColor: colors.text } : { backgroundColor: colors.card, borderColor: colors.border },
+        pressed && { opacity: 0.75 },
       ]}
     >
       {color ? <View style={[styles.dot, { backgroundColor: color }]} /> : null}
-      <Text style={[styles.chipText, active && { color: colors.text }]}>{label}</Text>
+      <Text style={[styles.chipText, { color: active ? colors.bg : colors.text }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -107,53 +124,31 @@ export function PulseDot({ color, size = 8, active = true }: { color: string; si
 }
 
 /** Círculo com a inicial da conta, na cor dela. */
-export function Avatar({ name, color = colors.accent, size = 36 }: { name: string; color?: string; size?: number }) {
-  const initial = (name.trim()[0] ?? "?").toUpperCase();
+export function Avatar({ name, color, size = 32 }: { name: string; color?: string; size?: number }) {
+  const colors = useColors();
+  const c = color ?? colors.accent;
   return (
     <View
       style={{
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: alpha(color, 0.18),
-        borderWidth: 1,
-        borderColor: alpha(color, 0.5),
+        backgroundColor: alpha(c, 0.16),
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text style={{ color, fontWeight: "800", fontSize: size * 0.42 }}>{initial}</Text>
+      <Text style={{ color: c, fontWeight: "700", fontSize: size * 0.42 }}>{(name.trim()[0] ?? "?").toUpperCase()}</Text>
     </View>
   );
 }
 
-/** Etiqueta pequena de status. */
-export function Pill({ label, color }: { label: string; color: string }) {
-  return (
-    <View style={[styles.pill, { backgroundColor: alpha(color, 0.14) }]}>
-      <Text style={[styles.pillText, { color }]}>{label}</Text>
-    </View>
-  );
-}
-
-export function Empty({
-  icon,
-  title,
-  hint,
-  children,
-}: {
-  icon?: string;
-  title: string;
-  hint?: string;
-  children?: ReactNode;
-}) {
+export function Empty({ icon, title, hint, children }: { icon?: IconName; title: string; hint?: string; children?: ReactNode }) {
+  const styles = useStyles();
+  const colors = useColors();
   return (
     <View style={styles.empty}>
-      {icon ? (
-        <View style={styles.emptyIcon}>
-          <Text style={{ fontSize: 26, color: colors.accentSoft }}>{icon}</Text>
-        </View>
-      ) : null}
+      {icon ? <Ionicons name={icon} size={30} color={colors.faint} /> : null}
       <Text style={styles.emptyTitle}>{title}</Text>
       {hint ? <Text style={styles.emptyHint}>{hint}</Text> : null}
       {children}
@@ -162,38 +157,107 @@ export function Empty({
 }
 
 export function SectionTitle({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return <Text style={styles.section}>{children}</Text>;
 }
 
-const styles = StyleSheet.create({
-  btn: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  btnSmall: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8 },
-  btnText: { color: colors.text, fontWeight: "600", fontSize: 15 },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  chipText: { color: colors.muted, fontSize: 13 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  empty: { alignItems: "center", padding: 32, gap: 12 },
-  emptyIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+/** Grupo de linhas com cantos arredondados, como nos ajustes do sistema. */
+export function Group({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  const styles = useStyles();
+  return <View style={[styles.group, style]}>{children}</View>;
+}
+
+/** Linha de um `Group`: ícone, título, detalhe à direita e toque opcional. */
+export function GroupRow({
+  icon,
+  iconColor,
+  title,
+  subtitle,
+  right,
+  onPress,
+  first,
+}: {
+  icon?: IconName;
+  iconColor?: string;
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+  onPress?: () => void;
+  first?: boolean;
+}) {
+  const styles = useStyles();
+  const colors = useColors();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      style={({ pressed }) => [styles.groupRow, !first && styles.groupSep, pressed && { backgroundColor: colors.cardAlt }]}
+    >
+      {icon ? <Ionicons name={icon} size={19} color={iconColor ?? colors.muted} /> : null}
+      <View style={{ flex: 1 }}>
+        <Text style={styles.groupTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={styles.groupSub} numberOfLines={2}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      {right}
+      {onPress && !right ? <Ionicons name="chevron-forward" size={16} color={colors.faint} /> : null}
+    </Pressable>
+  );
+}
+
+/** Cabeçalho de aba com título grande, como nos apps nativos. */
+export function ScreenHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: ReactNode }) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        {subtitle ? <Text style={styles.headerSub}>{subtitle}</Text> : null}
+      </View>
+      {right ? <View style={styles.headerRight}>{right}</View> : null}
+    </View>
+  );
+}
+
+/** Botão redondo só com ícone (cabeçalhos e barras). */
+export function IconButton({ name, onPress, color, label }: { name: IconName; onPress?: () => void; color?: string; label: string }) {
+  const styles = useStyles();
+  const colors = useColors();
+  return (
+    <Pressable onPress={onPress} accessibilityLabel={label} hitSlop={8} style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.6 }]}>
+      <Ionicons name={name} size={20} color={color ?? colors.text} />
+    </Pressable>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  btn: { paddingVertical: 13, paddingHorizontal: 18, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  btnSmall: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10 },
+  btnInner: { flexDirection: "row", alignItems: "center", gap: 6 },
+  btnText: { fontWeight: "600", fontSize: 15 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  chipText: { fontSize: 13.5, fontWeight: "500" },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  empty: { alignItems: "center", paddingHorizontal: 32, paddingVertical: 56, gap: 10 },
   emptyTitle: { color: colors.text, fontSize: 16, fontWeight: "600", textAlign: "center" },
-  emptyHint: { color: colors.muted, fontSize: 14, lineHeight: 20, textAlign: "center" },
-  pill: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
-  pillText: { fontSize: 11.5, fontWeight: "700" },
-  section: { color: colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
-});
+  emptyHint: { color: colors.muted, fontSize: 14, lineHeight: 20, textAlign: "center", marginBottom: 6 },
+  section: { color: colors.muted, fontSize: 13.5, fontWeight: "500", marginTop: 20, marginBottom: 8 },
+  group: { backgroundColor: colors.card, borderRadius: 14, overflow: "hidden" },
+  groupRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 13 },
+  groupSep: { borderTopWidth: 1, borderTopColor: colors.border },
+  groupTitle: { color: colors.text, fontSize: 15.5 },
+  groupSub: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  header: { flexDirection: "row", alignItems: "flex-end", paddingHorizontal: 16, paddingBottom: 10, backgroundColor: colors.bg },
+  headerTitle: { color: colors.text, fontSize: 30, fontWeight: "700", letterSpacing: -0.6 },
+  headerSub: { color: colors.muted, fontSize: 13.5, marginTop: 2 },
+  headerRight: { flexDirection: "row", gap: 10, paddingBottom: 4 },
+  iconBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.card, alignItems: "center", justifyContent: "center" },
+}));
