@@ -48,7 +48,7 @@ Las apps oficiales solo ven una cuenta a la vez. AgentRelay está pensado para q
 - **Chat completo.** Envía prompts, sigue las herramientas y sus resultados en tiempo real e interrumpe al agente.
 - **Aprobaciones en el móvil.** Cuando el agente quiere ejecutar un comando o editar un archivo, permites, deniegas o "permites siempre" desde una tarjeta. Las preguntas de opción múltiple y la aprobación de planes también funcionan.
 - **Modos de permisos y modelos.** Alterna entre `default`, `acceptEdits`, `plan`, `auto` y `bypassPermissions`, y cambia de modelo a mitad de sesión.
-- **Sesiones de la terminal y del escritorio en vivo.** Las sesiones abiertas en la terminal o en una app de escritorio aparecen en el Historial con la etiqueta **en vivo**. Ábrela para seguirla en tiempo real (solo lectura) o toca **Asumir** para continuarla desde el móvil.
+- **Sesiones de la terminal y del escritorio en vivo.** Las sesiones abiertas en la terminal o en una app de escritorio aparecen en el Historial con la etiqueta **en vivo** si tuvieron actividad en los últimos 2 minutos. Ábrela para seguirla en tiempo real (solo lectura) o toca **Asumir** para continuarla desde el móvil.
 - **Historial y reanudación.** Consulta las sesiones que ya están en disco para cada cuenta, incluidas las abiertas en la terminal o en una app de escritorio, lee la transcripción y continúalas desde el móvil.
 - **Tema oscuro y claro.** Aspecto limpio y nativo, oscuro por defecto, con tema claro o siguiendo el sistema.
 - **Windows, macOS y Linux.** El bridge se prueba en los tres en CI.
@@ -93,7 +93,7 @@ En la primera ejecución, un asistente:
 4. pregunta por tus carpetas de proyecto favoritas;
 5. inicia el servidor y muestra un **código QR**.
 
-> El paquete en npm es `@hadagalberto.junior/agentrelay`; el comando que instala es `agentrelay`. Cada release también incluye el paquete como `.tgz` en la [página de releases](https://github.com/hadagalberto/AgentRelay/releases).
+> El paquete en npm es `@hadagalberto.junior/agentrelay`; el comando que instala es `agentrelay`. Las releases normalmente también incluyen el paquete como `.tgz` en la [página de releases](https://github.com/hadagalberto/AgentRelay/releases).
 
 ### 2. En el móvil
 

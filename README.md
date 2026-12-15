@@ -48,7 +48,7 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 - **Full chat.** Send prompts, follow tool calls and results as they stream, and interrupt the agent.
 - **Approvals on your phone.** When the agent wants to run a command or edit a file, you allow, deny or "always allow" from a notification card. The agent's multiple-choice questions and plan approvals work too.
 - **Permission modes and models.** Switch between `default`, `acceptEdits`, `plan`, `auto` and `bypassPermissions`, and change the model mid-session.
-- **Live view of terminal and desktop sessions.** Sessions you started in the terminal or in a desktop app show up in History with a **live** badge. Open one to follow it in real time (read-only), or tap **Take over** to continue it from your phone.
+- **Live view of terminal and desktop sessions.** Sessions you started in the terminal or in a desktop app show up in History with a **live** badge when they had activity in the last 2 minutes. Open one to follow it in real time (read-only), or tap **Take over** to continue it from your phone.
 - **History and resume.** Browse sessions already on disk for each account, including the ones you opened in the terminal or a desktop app, read the transcript and continue them from the phone.
 - **Dark and light themes.** A clean, native look with a dark theme by default, a light theme, or following the system.
 - **Windows, macOS and Linux.** The bridge is tested on all three in CI.
@@ -93,7 +93,7 @@ The first run opens a setup wizard that:
 4. asks for your favourite project folders;
 5. starts the server and prints a **QR code**.
 
-> The npm package is `@hadagalberto.junior/agentrelay`; the command it installs is `agentrelay`. Each release also attaches the package as a `.tgz` on the [releases page](https://github.com/hadagalberto/AgentRelay/releases).
+> The npm package is `@hadagalberto.junior/agentrelay`; the command it installs is `agentrelay`. Releases usually also attach the package as a `.tgz` on the [releases page](https://github.com/hadagalberto/AgentRelay/releases).
 
 ### 2. On your phone
 

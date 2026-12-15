@@ -48,7 +48,7 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 - **Chat completo.** Envie prompts, acompanhe as ferramentas e os resultados em tempo real e interrompa o agente.
 - **Aprovações no celular.** Quando o agente quer rodar um comando ou editar um arquivo, você permite, nega ou "sempre permite" por um card. Perguntas de múltipla escolha e aprovação de plano também funcionam.
 - **Modos de permissão e modelos.** Alterne entre `default`, `acceptEdits`, `plan`, `auto` e `bypassPermissions` e troque o modelo no meio da sessão.
-- **Sessões do terminal e do Desktop ao vivo.** Sessões abertas no terminal ou num app desktop aparecem no Histórico com o selo **ao vivo**. Abra para acompanhar em tempo real (só leitura) ou toque em **Assumir** para continuar pelo celular.
+- **Sessões do terminal e do Desktop ao vivo.** Sessões abertas no terminal ou num app desktop aparecem no Histórico com o selo **ao vivo** quando tiveram atividade nos últimos 2 minutos. Abra para acompanhar em tempo real (só leitura) ou toque em **Assumir** para continuar pelo celular.
 - **Histórico e retomada.** Veja as sessões que já estão no disco de cada conta, inclusive as abertas no terminal ou num app desktop, leia o transcript e continue pelo celular.
 - **Tema escuro e claro.** Visual limpo e nativo, escuro por padrão, com tema claro ou seguindo o sistema.
 - **Windows, macOS e Linux.** O bridge é testado nos três no CI.
@@ -93,7 +93,7 @@ Na primeira execução, um assistente:
 4. pergunta suas pastas de projeto favoritas;
 5. inicia o servidor e mostra um **QR code**.
 
-> O pacote no npm é `@hadagalberto.junior/agentrelay`; o comando instalado é `agentrelay`. Cada release também traz o pacote como `.tgz` na [página de releases](https://github.com/hadagalberto/AgentRelay/releases).
+> O pacote no npm é `@hadagalberto.junior/agentrelay`; o comando instalado é `agentrelay`. As releases normalmente também trazem o pacote como `.tgz` na [página de releases](https://github.com/hadagalberto/AgentRelay/releases).
 
 ### 2. No celular
 
