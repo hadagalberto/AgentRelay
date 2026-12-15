@@ -3,7 +3,7 @@
 CLI and bridge server for **[AgentRelay](https://github.com/hadagalberto/AgentRelay)**: control the coding agents running on your computer (Claude Code, with more CLIs planned) from your phone, across multiple accounts at once.
 
 ```bash
-npm install -g @agentrelayhq/cli
+npm install -g @hadagalberto.junior/agentrelay
 agentrelay
 ```
 

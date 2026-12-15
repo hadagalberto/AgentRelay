@@ -1,5 +1,5 @@
 {
-  "name": "@agentrelayhq/cli",
+  "name": "@hadagalberto.junior/agentrelay",
   "version": "0.1.0",
   "description": "Controle pelo celular sessões do Claude Code (e outros agentes) de várias contas ao mesmo tempo",
   "scripts": {

@@ -17,16 +17,15 @@ git push origin v0.1.0
 
 A versão vem da tag (aplicada no app e no CLI pelo `scripts/set-version.mjs`). Tags com hífen (ex.: `v0.2.0-beta.1`) viram *pre-release* e vão para a tag `next` do npm. O `versionCode` do Android é o número do run, então sempre cresce.
 
-## Publicar o CLI no npm (para `npm install -g @agentrelayhq/cli`)
+## Publicar o CLI no npm (para `npm install -g @hadagalberto.junior/agentrelay`)
 
-O pacote se chama `@agentrelayhq/cli` (o npm recusou `agentrelay` por ser parecido com `agent-relay`). O comando instalado continua sendo `agentrelay`. Ele fica na org gratuita `agentrelayhq` do npm.
+O pacote se chama `@hadagalberto.junior/agentrelay` (o npm recusou `agentrelay` por ser parecido com `agent-relay`). O comando instalado continua sendo `agentrelay`. O pacote fica no escopo do usuário do npm.
 
 O workflow publica com **Trusted Publishing** (OIDC): o GitHub Actions prova ao npm que o pacote veio deste repositório, sem token guardado em secret, e o npm gera a *provenance* automaticamente.
 
 O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por isso a primeira versão sai à mão, uma vez:
 
-1. Crie a org gratuita `agentrelayhq` em [npmjs.com/org/create](https://www.npmjs.com/org/create) (plano público).
-2. No seu PC, publique uma versão inicial direto do código:
+1. No seu PC, publique uma versão inicial direto do código:
 
    ```bash
    git clone https://github.com/hadagalberto/AgentRelay.git
@@ -39,7 +38,7 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
 
    (Se a primeira versão for uma pré-release, use `npm publish --access public --tag next`.)
 
-3. Em [npmjs.com](https://www.npmjs.com/package/@agentrelayhq/cli), abra **Settings** do pacote e, em **Trusted Publisher**, escolha **GitHub Actions** e preencha:
+2. Em [npmjs.com](https://www.npmjs.com/package/@hadagalberto.junior/agentrelay), abra **Settings** do pacote e, em **Trusted Publisher**, escolha **GitHub Actions** e preencha:
 
    | Campo | Valor |
    | - | - |
@@ -48,11 +47,11 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
    | Workflow filename | `release.yml` |
    | Environment name | (vazio) |
 
-   Deixe a publicação (`npm publish`) permitida. Pelo terminal, o equivalente é `npm trust github @agentrelayhq/cli --file release.yml --repo hadagalberto/AgentRelay --allow-publish` (precisa de um npm recente, 11.15 ou mais novo, e 2FA ligada na conta).
+   Deixe a publicação (`npm publish`) permitida. Pelo terminal, o equivalente é `npm trust github @hadagalberto.junior/agentrelay --file release.yml --repo hadagalberto/AgentRelay --allow-publish` (precisa de um npm recente, 11.15 ou mais novo, e 2FA ligada na conta).
 
-4. Opcional, mas recomendado: na mesma página, em **Publishing access**, marque *Require two-factor authentication and disallow tokens*. O Trusted Publishing continua funcionando.
+3. Opcional, mas recomendado: na mesma página, em **Publishing access**, marque *Require two-factor authentication and disallow tokens*. O Trusted Publishing continua funcionando.
 
-Da próxima tag em diante a publicação é automática. O passo do npm não bloqueia o Release: depois de cada tag, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @agentrelayhq/cli version`. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
+Da próxima tag em diante a publicação é automática. O passo do npm não bloqueia o Release: depois de cada tag, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @hadagalberto.junior/agentrelay version`. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
 
 Alternativa: se existir o secret `NPM_TOKEN`, o workflow usa esse token (serve para a primeira publicação sem passar pelo PC). Apague-o depois de cadastrar o Trusted Publisher.
 
