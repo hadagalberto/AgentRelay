@@ -1,5 +1,6 @@
 // Estado global: PCs pareados, conexões WebSocket e sessões de todas as contas.
 import { create } from "zustand";
+import { DemoSocket, isDemoUrl } from "./demo";
 import { loadHosts, newHostId, saveHosts, type Host } from "./hosts";
 import { notifyPermission, notifyTurnDone } from "./notify";
 import type {
@@ -144,7 +145,9 @@ class HostConnection {
     const url = this.host.urls[this.urlIndex % this.host.urls.length];
     patchHost(this.host.id, () => ({ conn: "connecting", url }));
     const sep = url.includes("?") ? "&" : "?";
-    const ws = new WebSocket(`${url.replace(/\/$/, "")}/ws${sep}token=${encodeURIComponent(this.host.token)}`);
+    const ws = isDemoUrl(url)
+      ? (new DemoSocket() as unknown as WebSocket) // modo demonstração: bridge simulado no próprio app
+      : new WebSocket(`${url.replace(/\/$/, "")}/ws${sep}token=${encodeURIComponent(this.host.token)}`);
     this.ws = ws;
     let opened = false;
     let done = false;
