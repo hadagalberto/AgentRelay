@@ -75,7 +75,7 @@ jobs:
           on_npm() { [ -n "$(npm view "@hadagalberto.junior/agentrelay@$1" version 2>/dev/null)" ]; }
           # Uma tag cli-v* que já existe em outro commit não é movida; só avisa para o mantenedor conferir a origem.
           warn_cli_tag() {
-            local sha; sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/$1" --jq .sha 2>/dev/null || true)"
+            local sha; sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/$1" --jq .sha 2>/dev/null || true)"
             if [[ -n "$sha" && "$sha" != "$GITHUB_SHA" ]]; then
               echo "::warning::A tag $1 já existe em $sha, mas o pacote sai deste commit ($GITHUB_SHA). A tag não será movida; confira a origem."
             fi
@@ -118,7 +118,7 @@ jobs:
             if tag_exists "$TAG"; then
               if [[ "$MODE" == full ]]; then
                 # Refazer um release só vale no mesmo commit da tag (ex.: um run que falhou no meio).
-                TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/$TAG" --jq .sha)"
+                TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/$TAG" --jq .sha)"
                 if [[ "$TAG_SHA" != "$GITHUB_SHA" ]]; then
                   echo "::error::A tag $TAG já existe em outro commit ($TAG_SHA). Suba a versão em app/app.json para publicar de novo."
                   exit 1
@@ -414,7 +414,7 @@ jobs:
           # Se o release já existe (workflow repetido), só reenvia os arquivos.
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Só substitui arquivos se a tag aponta para este commit; senão o Release é de outro build.
-            TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)"
+            TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"
             if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
               echo "::error::O Release $TAG é do commit $TAG_SHA, não deste ($GITHUB_SHA). Nada foi enviado."
               exit 1
@@ -429,13 +429,20 @@ jobs:
               echo "::warning::Keystore indisponível e CLI divergente do npm; nada a reenviar."
             fi
           else
-            # A tag pode ter surgido depois da seleção (ex.: push manual); só usa uma tag deste commit.
-            if TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha 2>/dev/null)" &&
-               [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
-              echo "::error::A tag $TAG já existe em $TAG_SHA, não neste commit ($GITHUB_SHA). Nada foi publicado."
-              exit 1
+            # Reserva a tag neste commit antes do Release (criação atômica). Se ela já existe,
+            # só segue quando aponta para este commit; a tag nunca é movida.
+            if ! gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null 2>&1; then
+              if ! TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"; then
+                echo "::error::Não deu para criar nem consultar a tag $TAG. Nada foi publicado."
+                exit 1
+              fi
+              if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+                echo "::error::A tag $TAG já existe em $TAG_SHA, não neste commit ($GITHUB_SHA). Nada foi publicado."
+                exit 1
+              fi
             fi
-            # Cria a tag no commit deste run, se ela ainda não existe (release automático/manual).
+            # Se o Release falhar daqui em diante, a tag fica neste commit: refaça com
+            # Run workflow → completo na main (aceito porque a tag aponta para o mesmo commit).
             gh release create "$TAG" dist/* \
               --target "$GITHUB_SHA" \
               --title "AgentRelay $TAG" \
