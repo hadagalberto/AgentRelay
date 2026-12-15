@@ -2,6 +2,7 @@
 // usuário pelo UMP do Google (obrigatório na UE/Reino Unido e em alguns estados dos EUA)
 // e só inicializa o SDK se o consentimento permitir.
 import mobileAds, { AdsConsent, AdsConsentPrivacyOptionsRequirementStatus, TestIds } from "react-native-google-mobile-ads";
+import { Platform } from "react-native";
 import { create } from "zustand";
 
 export const useAds = create<{ ready: boolean; privacyOptions: boolean }>(() => ({ ready: false, privacyOptions: false }));
@@ -9,9 +10,14 @@ export const useAds = create<{ ready: boolean; privacyOptions: boolean }>(() => 
 /** Em desenvolvimento usa os blocos de teste do Google, para não gerar cliques inválidos. */
 export const BANNER_UNIT_ID = __DEV__ ? TestIds.ADAPTIVE_BANNER : "ca-app-pub-7290497423353678/9632846690";
 
+/** Ainda sem App ID do AdMob para iOS: lá o SDK não pode ser inicializado. */
+const SUPPORTED = Platform.OS === "android";
+
 let started: Promise<void> | undefined;
 
+/** Pode ser chamada de novo (ex.: app voltou ao primeiro plano): só refaz o trabalho se ainda não ficou pronto. */
 export function initAds(): Promise<void> {
+  if (!SUPPORTED || useAds.getState().ready) return Promise.resolve();
   started ??= (async () => {
     try {
       await AdsConsent.gatherConsent();
@@ -28,6 +34,8 @@ export function initAds(): Promise<void> {
       useAds.setState({ ready: true });
     } catch {
       // Anúncio nunca pode derrubar o app.
+    } finally {
+      if (!useAds.getState().ready) started = undefined; // permite nova tentativa
     }
   })();
   return started;
@@ -35,6 +43,7 @@ export function initAds(): Promise<void> {
 
 /** Deixa o usuário rever ou mudar o consentimento (exigido quando o UMP diz que é necessário). */
 export async function showAdPrivacyOptions(): Promise<void> {
+  if (!SUPPORTED) return;
   try {
     await AdsConsent.showPrivacyOptionsForm();
     const info = await AdsConsent.getConsentInfo();

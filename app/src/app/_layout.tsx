@@ -27,7 +27,10 @@ export default function RootLayout() {
     initAds();
 
     const appState = AppState.addEventListener("change", (st) => {
-      if (st === "active") reconnectAll();
+      if (st === "active") {
+        reconnectAll();
+        initAds();
+      }
     });
     const sub = Notifications.addNotificationResponseReceivedListener((r) => {
       if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) openFromNotification(r);
