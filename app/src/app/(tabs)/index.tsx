@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { AdBanner } from "@/components/AdBanner";
 import { SessionRow } from "@/components/SessionRow";
 import { Button, Chip, Empty, IconButton, ScreenHeader } from "@/components/ui";
+import { DEMO_HOST } from "@/lib/demo";
 import { allSessions, reconnectAll, useStore, type SessionRef } from "@/lib/store";
 import { makeStyles, useColors } from "@/lib/theme";
 
@@ -32,7 +33,9 @@ function group(list: SessionRef[]): Group[] {
 export default function Home() {
   const styles = useStyles();
   const colors = useColors();
-  const { hosts, hostState, ready } = useStore(useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, ready: s.ready })));
+  const { hosts, hostState, ready, addHost } = useStore(
+    useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, ready: s.ready, addHost: s.addHost })),
+  );
   const [picked, setFilter] = useState<string | null>(null); // "hostId:accountId"
   const [draft, setDraft] = useState("");
 
@@ -66,6 +69,13 @@ export default function Home() {
           hint={"No PC, instale com 'npm install -g agentrelay', rode 'agentrelay' e leia aqui o QR code que ele mostra."}
         >
           <Button title="Parear um PC" onPress={() => router.push("/pair")} style={{ alignSelf: "stretch" }} />
+          <Button
+            title="Experimentar sem PC (demonstração)"
+            kind="secondary"
+            icon="play-circle-outline"
+            onPress={() => addHost(DEMO_HOST)}
+            style={{ alignSelf: "stretch", marginTop: 10 }}
+          />
         </Empty>
       </View>
     );
