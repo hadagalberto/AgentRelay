@@ -35,7 +35,7 @@ export function initAds(): Promise<void> {
     } catch {
       // Anúncio nunca pode derrubar o app.
     } finally {
-      if (!useAds.getState().ready) started = undefined; // permite nova tentativa
+      started = undefined; // só guarda a tentativa em andamento; `ready` evita refazer após o sucesso
     }
   })();
   return started;
