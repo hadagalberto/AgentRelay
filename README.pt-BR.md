@@ -207,7 +207,7 @@ npm run dev -- setup        # o mesmo que `agentrelay setup`, rodando do código
 
 # App (em outro terminal, a partir da raiz)
 cd app && npm install
-npx expo start              # abra no Expo Go (Android ou iPhone)
+npx expo run:android        # development build (o AdMob tem código nativo; o Expo Go não basta)
 ```
 
 Estrutura:

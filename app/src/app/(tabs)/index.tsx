@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, SectionList, Text, TextInput, View } from "react-native";
 import { useShallow } from "zustand/react/shallow";
+import { AdBanner } from "@/components/AdBanner";
 import { SessionRow } from "@/components/SessionRow";
 import { Button, Chip, Empty, IconButton, ScreenHeader } from "@/components/ui";
 import { DEMO_HOST } from "@/lib/demo";
@@ -133,6 +134,7 @@ export default function Home() {
           )
         }
       />
+      <AdBanner />
       <View style={styles.composerWrap}>
         <View style={styles.composer}>
           <Pressable onPress={() => router.push("/new")} hitSlop={8} accessibilityLabel="Opções da nova sessão">

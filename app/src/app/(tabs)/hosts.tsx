@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useShallow } from "zustand/react/shallow";
 import { Button, Empty, Group, GroupRow, IconButton, ScreenHeader, SectionTitle } from "@/components/ui";
+import { showAdPrivacyOptions, useAds } from "@/lib/ads";
 import { DEMO_HOST, isDemoUrl } from "@/lib/demo";
 import { reconnectAll, useStore, type ConnState } from "@/lib/store";
 import { makeStyles, providerLabel, useColors, useThemePref, type Palette, type ThemePref } from "@/lib/theme";
@@ -30,6 +31,7 @@ export default function Hosts() {
     useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, removeHost: s.removeHost, addHost: s.addHost, ready: s.ready })),
   );
   const { pref, setPref } = useThemePref();
+  const adPrivacy = useAds((s) => s.privacyOptions);
   const online = hosts.filter((h) => hostState[h.id]?.conn === "online").length;
   const labels = connLabel(colors);
 
@@ -124,6 +126,15 @@ export default function Hosts() {
             );
           })}
         </View>
+
+        {adPrivacy ? (
+          <>
+            <SectionTitle>Privacidade</SectionTitle>
+            <Group>
+              <GroupRow first icon="shield-checkmark-outline" title="Consentimento de anúncios" onPress={showAdPrivacyOptions} />
+            </Group>
+          </>
+        ) : null}
       </ScrollView>
     </View>
   );
