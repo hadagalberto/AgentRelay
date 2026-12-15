@@ -124,7 +124,7 @@ The config lives in `~/.agentrelay/config.json` (override with `--config` or the
 | `tailscale.serve` | `true` publishes AgentRelay over HTTPS on your tailnet via `tailscale serve` |
 | `host` / `port` | Where the server listens. Default `0.0.0.0:8787` |
 
-> **Upgrading from v0.1?** It read `bridge/config.json`. Move that file to `~/.agentrelay/config.json` (or run with `--config bridge/config.json`) before the first `agentrelay`, otherwise setup creates a new config with a new token. On macOS/Linux, also run `chmod 600 ~/.agentrelay/config.json`, since an existing token is reused without rewriting the file.
+> **Upgrading from v0.1?** It read `bridge/config.json`. Move that file to `~/.agentrelay/config.json` (or run with `--config bridge/config.json`) before the first `agentrelay`, otherwise setup creates a new config with a new token. On macOS/Linux, also run `chmod 600` on the file you actually use (`~/.agentrelay/config.json` or `bridge/config.json`), since an existing token is reused without rewriting the file.
 
 ### Keeping it running
 
@@ -143,7 +143,7 @@ Without Tailscale, the app works on the same Wi-Fi network using the computer's 
 ## Security
 
 - The token in `config.json` grants full control of your sessions, and sessions can run commands on your computer. Keep `~/.agentrelay/config.json` private. On macOS/Linux it is written with `0600` permissions; on Windows its access follows the folder's ACL, which by default is your user profile.
-- On the local network without Tailscale, the app connects over plain `ws://`: the token and the session traffic are **not encrypted**. Only use that on networks you trust. Tailscale encrypts its own routes, but the QR code also lists the LAN address and the app falls back to it when the tailnet addresses are unreachable, sending the token in the URL. To allow only the HTTPS route through `tailscale serve`, set `"host": "127.0.0.1"` so the direct LAN route is closed.
+- On the local network without Tailscale, the app connects over plain `ws://`: the token and the session traffic are **not encrypted**. Only use that on networks you trust. Tailscale encrypts its own routes, but the QR code also lists the LAN address and the app falls back to it when the tailnet addresses are unreachable, sending the token in the URL. To allow only the HTTPS route through `tailscale serve`, set `"host": "127.0.0.1"` so the direct LAN route is closed, then restart the bridge and pair each phone again with the new QR code, because phones keep the URLs they saved before.
 - Prefer Tailscale over exposing the port to the internet. To revoke access, run `agentrelay pair --rotate` and pair again.
 - `bypassPermissions` lets the agent act without asking. Only use it in folders where that is acceptable.
 - Please report vulnerabilities privately through [GitHub security advisories](https://github.com/hadagalberto/AgentRelay/security/advisories/new) rather than public issues.
