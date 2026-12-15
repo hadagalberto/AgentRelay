@@ -101,12 +101,12 @@ test("lock de processo vivo nesta máquina não é roubado nem quando é antigo"
   rmSync(lockPath());
 });
 
-test("um .break abandonado não trava a recuperação para sempre", () => {
+test("um .break abandonado nunca é apagado por terceiros; o erro orienta a limpeza", () => {
   writeFileSync(lockPath(), JSON.stringify({ pid: 2 ** 22 + 54321, host: hostname(), nonce: "morto" }));
-  writeFileSync(lockPath() + ".break", "");
-  const old = (Date.now() - 60_000) / 1000;
-  utimesSync(lockPath() + ".break", old, old);
+  writeFileSync(lockPath() + ".break", JSON.stringify({ pid: 2 ** 22 + 54322, host: hostname(), nonce: "rec" }));
+  assert.throws(() => updateConfig(() => {}), /\.break/);
+  assert.ok(existsSync(lockPath() + ".break"));
+  rmSync(lockPath() + ".break");
   updateConfig((c) => void c.projects.push({ name: "z", path: "/z" }));
-  assert.equal(existsSync(lockPath() + ".break"), false);
   assert.equal(existsSync(lockPath()), false);
 });

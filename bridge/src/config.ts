@@ -128,13 +128,11 @@ function writeConfigFile(cfg: BridgeConfig) {
 //    dele, o recuperador confere que o lock ainda é exatamente o observado (inode + conteúdo) e só
 //    então o apaga. Como o dono de um lock recuperável está morto (ou sumido há LOCK_STALE_MS),
 //    ninguém mais mexe naquele caminho enquanto o recuperador decide, e um lock novo nunca é
-//    removido por engano.
+//    removido por engano. O .break só é apagado pelo próprio dono.
 
 /** Idade a partir da qual um lock de outra máquina, ou sem dono legível, é tido como abandonado. */
 export const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
-/** O .break fica só alguns milissegundos; mais velho que isso, o recuperador morreu no meio. */
-const BREAK_STALE_MS = 10_000;
 
 interface LockOwner {
   pid: number;
@@ -225,15 +223,10 @@ function reclaimIfStale(lock: string) {
   const guard = lock + ".break";
   const me: LockOwner = { pid: process.pid, host: hostname(), nonce: randomBytes(12).toString("hex") };
   if (!tryCreateLock(guard, me)) {
-    // Outro recuperador está agindo; só limpa o .break se ele morreu no meio.
-    const g = snapshot(guard);
-    if (!g) return;
-    const owner = parseOwner(g.raw);
-    const dead = owner && owner.host === hostname() ? !pidAlive(owner.pid) : Date.now() - g.mtimeMs > BREAK_STALE_MS;
-    if (dead) {
-      const again = snapshot(guard);
-      if (again && again.ino === g.ino && again.raw === g.raw) rmSync(guard, { force: true });
-    }
+    // Outro recuperador está agindo. O .break nunca é removido por terceiros: apagar o guardião de
+    // outro processo reabre a corrida que ele existe para fechar. Ele só sobra se um recuperador
+    // morrer nos poucos microssegundos entre criá-lo e apagá-lo; aí o erro de "travado" orienta
+    // a apagá-lo à mão.
     return;
   }
   try {
