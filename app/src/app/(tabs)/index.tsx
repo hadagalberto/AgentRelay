@@ -32,7 +32,7 @@ export default function Home() {
   const styles = useStyles();
   const colors = useColors();
   const { hosts, hostState, ready } = useStore(useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, ready: s.ready })));
-  const [filter, setFilter] = useState<string | null>(null); // "hostId:accountId"
+  const [picked, setFilter] = useState<string | null>(null); // "hostId:accountId"
   const [draft, setDraft] = useState("");
 
   const sessions = useMemo(() => allSessions({ hosts, hostState }), [hosts, hostState]);
@@ -43,6 +43,8 @@ export default function Home() {
       ),
     [hosts, hostState],
   );
+  // Se a conta filtrada sumir (ex.: removida no bridge), o filtro deixa de valer e "Todas" fica ativo.
+  const filter = picked && accounts.some((a) => a.key === picked) ? picked : null;
   const visible = filter ? sessions.filter((r) => `${r.hostId}:${r.session.accountId}` === filter) : sessions;
   const sections = useMemo(() => group(visible), [visible]);
   const online = hosts.filter((h) => hostState[h.id]?.conn === "online").length;

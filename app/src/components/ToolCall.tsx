@@ -117,10 +117,15 @@ function Code({ text, color, max = 80 }: { text: string; color?: string; max?: n
   );
 }
 
+const DIFF_PREVIEW = 150;
+
 function DiffView({ lines }: { lines: DiffLine[] }) {
   const styles = useStyles();
   const colors = useColors();
-  const rows = useMemo(() => compactDiff(lines).slice(0, 150), [lines]);
+  const [all, setAll] = useState(false);
+  const full = useMemo(() => compactDiff(lines), [lines]);
+  const rows = all ? full : full.slice(0, DIFF_PREVIEW);
+  const hidden = full.length - rows.length;
   return (
     <ScrollView horizontal style={styles.code} showsHorizontalScrollIndicator={false}>
       <View>
@@ -138,6 +143,11 @@ function DiffView({ lines }: { lines: DiffLine[] }) {
             {l.t === "…" ? `   ⋯ ${l.s}` : `${l.t} ${l.s}`}
           </Text>
         ))}
+        {hidden > 0 ? (
+          <Pressable onPress={() => setAll(true)} hitSlop={6}>
+            <Text style={[styles.codeText, { color: colors.accent, paddingTop: 4 }]}>Mostrar mais {hidden} linha(s)</Text>
+          </Pressable>
+        ) : null}
       </View>
     </ScrollView>
   );

@@ -30,12 +30,15 @@ function parseBlocks(src: string): Block[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)/);
+    const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w+-]*)/);
     if (fence) {
       flush();
+      // Fecha só com o mesmo caractere, comprimento igual ou maior e nada além de espaços depois.
+      const ch = fence[1][0] === "`" ? "`" : "~";
+      const close = new RegExp(`^\\s*\\${ch}{${fence[1].length},}\\s*$`);
       const body: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) body.push(lines[i++]);
+      while (i < lines.length && !close.test(lines[i])) body.push(lines[i++]);
       out.push({ t: "code", lang: fence[2], body: body.join("\n") });
       continue;
     }
@@ -124,7 +127,9 @@ function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): Reac
   }
 }
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+// Os trechos têm tamanho máximo para a busca continuar linear mesmo com muitos "[" ou "*" sem par.
+const INLINE =
+  /(`[^`\n]{1,500}`)|(\*\*[^*\n]{1,500}\*\*)|(__[^_\n]{1,500}__)|(\*[^*\s][^*\n]{0,500}\*)|(\[[^\]\n]{1,300}\]\(https?:\/\/[^)\s]{1,2000}\))|(https?:\/\/[^\s)]{1,2000})/g;
 
 function inline(s: string, styles: Styles): ReactNode[] {
   const out: ReactNode[] = [];

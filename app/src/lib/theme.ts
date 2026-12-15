@@ -84,9 +84,12 @@ interface ThemeState {
 const THEME_KEY = "agentrelay.theme";
 
 /** Preferência de tema. Começa no escuro; "system" segue o aparelho. */
+let chosenWhileLoading = false;
+
 export const useThemePref = create<ThemeState>((set) => ({
   pref: "dark",
   setPref(pref) {
+    chosenWhileLoading = true;
     set({ pref });
     SecureStore.setItemAsync(THEME_KEY, pref).catch(() => undefined);
   },
@@ -94,7 +97,8 @@ export const useThemePref = create<ThemeState>((set) => ({
 
 export async function loadThemePref() {
   const v = await SecureStore.getItemAsync(THEME_KEY).catch(() => null);
-  if (v === "dark" || v === "light" || v === "system") useThemePref.setState({ pref: v });
+  // Não desfaz uma escolha que o usuário fez enquanto a leitura estava pendente.
+  if (!chosenWhileLoading && (v === "dark" || v === "light" || v === "system")) useThemePref.setState({ pref: v });
 }
 
 /** Cores do tema ativo. */

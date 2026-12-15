@@ -6,6 +6,7 @@ import { EventItem } from "./EventItem";
 
 type Row = { id: string; ev: ChatEvent } | { id: string; steps: ChatEvent[] };
 
+const MAX_GROUP = 40;
 const isStep = (e: ChatEvent) => e.kind === "tool_use" || e.kind === "thinking";
 
 /**
@@ -23,8 +24,11 @@ function buildRows(events: ChatEvent[], minGroup: number): Row[] {
   };
   for (const e of events) {
     if (e.kind === "tool_result") continue; // aparece junto do tool_use
-    if (isStep(e)) run.push(e);
-    else {
+    if (isStep(e)) {
+      run.push(e);
+      // Grupos de tamanho limitado, para a FlatList continuar virtualizando sequências enormes.
+      if (run.length >= MAX_GROUP) flush();
+    } else {
       flush();
       rows.push({ id: e.id, ev: e });
     }
