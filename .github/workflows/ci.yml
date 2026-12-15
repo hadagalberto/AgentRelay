@@ -10,7 +10,12 @@ permissions:
 
 jobs:
   bridge:
-    runs-on: ubuntu-latest
+    # O bridge roda no PC do usuário: testa nos três sistemas.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: bridge
