@@ -73,6 +73,13 @@ jobs:
           cli_version() { node -p 'require("./bridge/package.json").version'; }
           tag_exists() { gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" >/dev/null 2>&1; }
           on_npm() { [ -n "$(npm view "@hadagalberto.junior/agentrelay@$1" version 2>/dev/null)" ]; }
+          # Uma tag cli-v* que já existe em outro commit não é movida; só avisa para o mantenedor conferir a origem.
+          warn_cli_tag() {
+            local sha; sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/$1" --jq .sha 2>/dev/null || true)"
+            if [[ -n "$sha" && "$sha" != "$GITHUB_SHA" ]]; then
+              echo "::warning::A tag $1 já existe em $sha, mas o pacote sai deste commit ($GITHUB_SHA). A tag não será movida; confira a origem."
+            fi
+          }
 
           MODE=dev; TAG=""; CREATE_TAG=false
           # Execução manual nunca usa os ramos de tag: "nenhum" vira dev e cli/completo exigem a main.
@@ -94,7 +101,7 @@ jobs:
             elif ! on_npm "$CLI_NOW"; then
               # Também cobre uma tag cli-v* que já existe mas cuja publicação falhou.
               MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"
-              tag_exists "$TAG" || CREATE_TAG=true
+              if tag_exists "$TAG"; then warn_cli_tag "$TAG"; else CREATE_TAG=true; fi
             else
               echo "Nenhuma versão nova (app $APP_NOW, CLI $CLI_NOW); nada a publicar."
             fi
@@ -117,6 +124,8 @@ jobs:
                   exit 1
                 fi
                 echo "A tag $TAG já aponta para este commit; o release será refeito/completado."
+              else
+                warn_cli_tag "$TAG"
               fi
               CREATE_TAG=false
             fi
@@ -328,6 +337,10 @@ jobs:
           elif [ "$AFTER" = "$LOCAL" ]; then
             echo "on_npm=true" >> "$GITHUB_OUTPUT"
             exit 0
+          else
+            # Integridade desconhecida depois de uma falha: não dá para garantir que o .tgz bate com o npm.
+            echo "::warning::Não deu para confirmar ${VERSION} no npm depois da falha; o Release sai sem o CLI."
+            echo "cli_mismatch=true" >> "$GITHUB_OUTPUT"
           fi
           exit 1
 
@@ -416,6 +429,12 @@ jobs:
               echo "::warning::Keystore indisponível e CLI divergente do npm; nada a reenviar."
             fi
           else
+            # A tag pode ter surgido depois da seleção (ex.: push manual); só usa uma tag deste commit.
+            if TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha 2>/dev/null)" &&
+               [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error::A tag $TAG já existe em $TAG_SHA, não neste commit ($GITHUB_SHA). Nada foi publicado."
+              exit 1
+            fi
             # Cria a tag no commit deste run, se ela ainda não existe (release automático/manual).
             gh release create "$TAG" dist/* \
               --target "$GITHUB_SHA" \
