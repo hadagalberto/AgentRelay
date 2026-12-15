@@ -157,16 +157,20 @@ function nextColor(cfg: BridgeConfig) {
 }
 
 /**
- * Grava uma conta nova relendo o config dentro do lock. Se outro processo já cadastrou a mesma
- * pasta, mantém a de lá; se o ID foi tomado nesse meio-tempo, escolhe outro (ou falha, se explícito).
+ * Grava uma conta nova relendo o config dentro do lock. Devolve o config gravado; a conta só
+ * entrou se `saved.accounts.includes(acc)`.
+ *  - `dedupDir` (só no setup, que descobre pastas): se outro processo já cadastrou a mesma pasta,
+ *    mantém o cadastro de lá. No `account add` a pasta não identifica a conta: várias contas podem
+ *    dividir a mesma pasta, separadas pelas origens (`sources`).
+ *  - Se o ID foi tomado nesse meio-tempo, escolhe outro (ou falha, se o ID foi pedido explicitamente).
  */
 // Dentro de updateConfig, erros são lançados (nunca process.exit), para o lock ser liberado.
-function persistAccount(acc: AccountConfig, explicitId = false): BridgeConfig {
+function persistAccount(acc: AccountConfig, opts: { explicitId?: boolean; dedupDir?: boolean } = {}): BridgeConfig {
   return updateConfig((f) => {
-    if (acc.provider === "claude" && f.accounts.some((a) => a.provider === "claude" && sameDir(a.profileDir, acc.profileDir)))
+    if (opts.dedupDir && f.accounts.some((a) => a.provider === acc.provider && sameDir(a.profileDir, acc.profileDir)))
       return false;
     if (f.accounts.some((a) => a.id === acc.id)) {
-      if (explicitId) throw new Error(`Já existe uma conta com o ID "${acc.id}".`);
+      if (opts.explicitId) throw new Error(`Já existe uma conta com o ID "${acc.id}".`);
       acc.id = uniqueId(f, acc.id);
     }
     f.accounts.push(acc);
@@ -210,8 +214,13 @@ async function setup() {
       profileDir,
       color: nextColor(cfg),
     };
-    cfg.accounts.push(acc);
-    persistAccount(acc);
+    // Reconcilia com o que ficou gravado antes de anunciar a conta ou abrir o login.
+    const saved = persistAccount(acc, { dedupDir: true });
+    cfg.accounts = saved.accounts;
+    if (!saved.accounts.includes(acc)) {
+      console.log(c.yellow("   Outro comando cadastrou esta pasta agora há pouco; mantendo o cadastro dele."));
+      continue;
+    }
     if (!auth.loggedIn && (await confirm("   Fazer login agora?", true))) {
       closePrompt();
       await login(acc);
@@ -229,8 +238,12 @@ async function setup() {
     const id = uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
     const profileDir = join(homedir(), `.claude-${id}`);
     const acc: AccountConfig = { id, name, provider: "claude", profileDir, color: nextColor(cfg) };
-    cfg.accounts.push(acc);
-    persistAccount(acc);
+    const saved = persistAccount(acc, { dedupDir: true });
+    cfg.accounts = saved.accounts;
+    if (!saved.accounts.includes(acc)) {
+      console.log(c.yellow(`   ${profileDir} acabou de ser cadastrada por outro comando; pulei esta conta.`));
+      continue;
+    }
     closePrompt();
     await login(acc);
   }
@@ -309,8 +322,7 @@ async function accountAdd() {
   const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
   const sources = parseSources(str("sources") ?? str("source"));
   if (sources?.length) acc.sources = sources;
-  const saved = persistAccount(acc, explicitId !== undefined);
-  if (!saved.accounts.includes(acc)) fail(`A pasta ${profileDir ?? "~/.claude"} já está cadastrada em outra conta.`);
+  persistAccount(acc, { explicitId: explicitId !== undefined });
   console.log(c.green(`Conta "${name}" (${acc.id}) adicionada${profileDir ? ` usando ${profileDir}` : ""}.`));
   if (acc.provider === "claude" && !authStatus(acc).loggedIn) {
     const go = flags["no-login"] ? false : await confirm("Fazer login agora?", true);
@@ -385,8 +397,10 @@ function accountSources() {
     return;
   }
   updateConfig((f) => {
+    // Confere que ainda é a mesma conta (o ID pode ter sido removido e reaproveitado nesse meio-tempo).
     const cur = f.accounts.find((x) => x.id === a.id);
-    if (!cur) throw new Error(`Conta "${a.id}" não existe mais.`);
+    if (!cur || cur.provider !== a.provider || cur.profileDir !== a.profileDir)
+      throw new Error(`A conta "${a.id}" mudou ou foi removida enquanto o comando rodava. Rode de novo.`);
     if (list.length) cur.sources = list;
     else delete cur.sources;
   });

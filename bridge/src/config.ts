@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
-  linkSync,
   fchmodSync,
   fsyncSync,
   mkdirSync,
@@ -121,13 +120,21 @@ function writeConfigFile(cfg: BridgeConfig) {
 //
 // O arquivo config.json.lock é criado com O_EXCL e guarda o dono: pid, máquina e um nonce.
 //  - Só quem tem o nonce apaga o lock ou grava o config (posse verificável).
-//  - Um lock abandonado (processo morto nesta máquina, ou mais velho que LOCK_STALE_MS) é
-//    recuperado com rename para um nome único: só um processo vence o rename, e ele confere
-//    que levou exatamente o lock velho que viu. Se levou um lock novo de outro processo, devolve.
+//  - Lock de um processo que morreu nesta máquina é recuperado na hora. Lock de processo vivo
+//    nesta máquina nunca é roubado (depois de LOCK_WAIT_MS o comando desiste com erro).
+//    Lock de outra máquina (config numa pasta de rede) ou sem dono legível só é recuperado
+//    depois de LOCK_STALE_MS.
+//  - A recuperação é serializada por um segundo arquivo (config.json.lock.break, O_EXCL): dentro
+//    dele, o recuperador confere que o lock ainda é exatamente o observado (inode + conteúdo) e só
+//    então o apaga. Como o dono de um lock recuperável está morto (ou sumido há LOCK_STALE_MS),
+//    ninguém mais mexe naquele caminho enquanto o recuperador decide, e um lock novo nunca é
+//    removido por engano.
 
-/** Idade a partir da qual um lock é tido como abandonado mesmo com o processo vivo (ou em outra máquina). */
+/** Idade a partir da qual um lock de outra máquina, ou sem dono legível, é tido como abandonado. */
 export const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
+/** O .break fica só alguns milissegundos; mais velho que isso, o recuperador morreu no meio. */
+const BREAK_STALE_MS = 10_000;
 
 interface LockOwner {
   pid: number;
@@ -173,50 +180,64 @@ function tryCreateLock(lock: string, me: LockOwner): boolean {
   try {
     writeFileSync(fd, JSON.stringify(me), "utf8");
     fsyncSync(fd);
-  } finally {
     closeSync(fd);
+  } catch (e) {
+    // O arquivo é desta aquisição: sem ele ficar para trás, a próxima tentativa não espera à toa.
+    try {
+      closeSync(fd);
+    } catch {
+      /* já fechado */
+    }
+    rmSync(lock, { force: true });
+    throw e;
   }
   return true;
 }
 
-/** Tenta recuperar um lock abandonado. Nunca apaga um lock que não seja exatamente o observado. */
-function reclaimIfStale(lock: string) {
-  let raw: string;
-  let ino: number;
-  let mtimeMs: number;
+interface LockSnapshot {
+  ino: number;
+  raw: string;
+}
+
+function snapshot(lock: string): (LockSnapshot & { mtimeMs: number }) | undefined {
   try {
     const st = statSync(lock);
-    ino = st.ino;
-    mtimeMs = st.mtimeMs;
-    raw = readFileSync(lock, "utf8");
+    return { ino: st.ino, mtimeMs: st.mtimeMs, raw: readFileSync(lock, "utf8") };
   } catch {
-    return; // sumiu entre as chamadas
+    return undefined; // sumiu entre as chamadas
   }
-  const owner = parseOwner(raw);
-  const dead = owner !== undefined && owner.host === hostname() && !pidAlive(owner.pid);
-  if (!dead && Date.now() - mtimeMs <= LOCK_STALE_MS) return;
+}
 
-  const grave = `${lock}.${process.pid}.${randomBytes(6).toString("hex")}.stale`;
+function isReclaimable(s: { raw: string; mtimeMs: number }) {
+  const owner = parseOwner(s.raw);
+  if (owner && owner.host === hostname()) return !pidAlive(owner.pid);
+  return Date.now() - s.mtimeMs > LOCK_STALE_MS;
+}
+
+/** Tenta recuperar um lock abandonado. Nunca apaga um lock que não seja exatamente o observado. */
+function reclaimIfStale(lock: string) {
+  const seen = snapshot(lock);
+  if (!seen || !isReclaimable(seen)) return;
+
+  const guard = lock + ".break";
   try {
-    renameSync(lock, grave);
-  } catch {
-    return; // outro processo recuperou primeiro
-  }
-  let same = false;
-  try {
-    same = statSync(grave).ino === ino && readFileSync(grave, "utf8") === raw;
-  } catch {
-    /* trata como diferente */
-  }
-  if (!same) {
-    // Levamos o lock novo de outro processo: devolve (link falha se alguém já ocupou a vaga).
+    closeSync(openSync(guard, "wx", 0o600));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    // Outro recuperador está agindo; só limpa o .break se ele morreu no meio.
     try {
-      linkSync(grave, lock);
+      if (Date.now() - statSync(guard).mtimeMs > BREAK_STALE_MS) rmSync(guard, { force: true });
     } catch {
-      /* o dono vai notar a perda ao conferir a posse antes de gravar */
+      /* sumiu */
     }
+    return;
   }
-  rmSync(grave, { force: true });
+  try {
+    const now = snapshot(lock);
+    if (now && now.ino === seen.ino && now.raw === seen.raw && isReclaimable(now)) rmSync(lock, { force: true });
+  } finally {
+    rmSync(guard, { force: true });
+  }
 }
 
 function ownsLock(lock: string, me: LockOwner) {

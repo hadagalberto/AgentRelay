@@ -91,3 +91,22 @@ test("processos concorrentes não perdem gravações", async () => {
   assert.deepEqual(codes, [0, 0, 0, 0]);
   assert.equal(loadConfig().projects.length, 40);
 });
+
+test("lock de processo vivo nesta máquina não é roubado nem quando é antigo", () => {
+  writeFileSync(lockPath(), JSON.stringify({ pid: process.pid, host: hostname(), nonce: "vivo" }));
+  const old = (Date.now() - 120_000) / 1000;
+  utimesSync(lockPath(), old, old);
+  assert.throws(() => updateConfig(() => {}), /travado/);
+  assert.equal(JSON.parse(readFileSync(lockPath(), "utf8")).nonce, "vivo");
+  rmSync(lockPath());
+});
+
+test("um .break abandonado não trava a recuperação para sempre", () => {
+  writeFileSync(lockPath(), JSON.stringify({ pid: 2 ** 22 + 54321, host: hostname(), nonce: "morto" }));
+  writeFileSync(lockPath() + ".break", "");
+  const old = (Date.now() - 60_000) / 1000;
+  utimesSync(lockPath() + ".break", old, old);
+  updateConfig((c) => void c.projects.push({ name: "z", path: "/z" }));
+  assert.equal(existsSync(lockPath() + ".break"), false);
+  assert.equal(existsSync(lockPath()), false);
+});
