@@ -12,6 +12,9 @@ import type {
   SessionInfo,
 } from "./protocol";
 
+/** Falha de transporte (PC fora do ar, conexão caiu, sem resposta), não uma recusa do bridge. */
+export class ConnectionError extends Error {}
+
 export type ConnState = "connecting" | "online" | "offline" | "unauthorized";
 
 export interface HostState {
@@ -107,6 +110,8 @@ class HostConnection {
   private seq = 0;
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private subs = new Set<string>();
+  /** Sessões externas acompanhadas ao vivo: "conta:idNativo" -> callback da tela. */
+  private follows = new Map<string, FollowCallback>();
   private retry = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -150,7 +155,7 @@ class HostConnection {
       if (done) return;
       done = true;
       clearTimeout(openTimeout);
-      for (const p of this.pending.values()) p.reject(new Error("Conexão perdida"));
+      for (const p of this.pending.values()) p.reject(new ConnectionError("Conexão perdida"));
       this.pending.clear();
       if (this.ws !== ws) return;
       try {
@@ -186,8 +191,15 @@ class HostConnection {
         }));
         // Reassina as sessões abertas, pedindo só o que chegou desde a desconexão.
         for (const id of this.subs) this.subscribe(id).catch(() => undefined);
+        // Volta a acompanhar as sessões externas; a lista é recarregada inteira.
+        for (const [key, cb] of this.follows) {
+          const [accountId, nativeId] = splitFollowKey(key);
+          this.startFollow(accountId, nativeId, cb).catch((e) => this.followFailed(accountId, nativeId, cb, e));
+        }
       } catch (e: any) {
         patchHost(this.host.id, () => ({ error: String(e?.message ?? e) }));
+        // O "hello" não voltou com o socket aberto: derruba para reconectar e reassinar tudo do zero.
+        if (this.ws === ws) ws.close();
       }
     };
 
@@ -248,6 +260,9 @@ class HostConnection {
         });
         break;
       }
+      case "follow_event":
+        this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, !!m.reset);
+        break;
       case "permission": {
         const key = sessionKey(hostId, m.session.id);
         const acc = useStore.getState().hostState[hostId]?.accounts.find((a) => a.id === m.session.accountId);
@@ -259,13 +274,13 @@ class HostConnection {
 
   call<T = any>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("PC desconectado"));
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new ConnectionError("PC desconectado"));
     const reqId = String(++this.seq);
     return new Promise<T>((resolve, reject) => {
       this.pending.set(reqId, { resolve, reject });
       ws.send(JSON.stringify({ type, reqId, ...payload }));
       setTimeout(() => {
-        if (this.pending.delete(reqId)) reject(new Error("Tempo esgotado"));
+        if (this.pending.delete(reqId)) reject(new ConnectionError("Tempo esgotado"));
       }, 60000);
     });
   }
@@ -284,11 +299,81 @@ class HostConnection {
     patchHost(this.host.id, (s) => ({ sessions: { ...s.sessions, [sessionId]: snap.info } }));
   }
 
+  /**
+   * Acompanha ao vivo, só lendo, uma sessão aberta fora do app (terminal ou Desktop).
+   * `onEvents(events, true)` traz a lista inteira (início ou reconexão); `false` traz só os novos.
+   */
+  async follow(accountId: string, nativeId: string, cb: FollowCallback) {
+    this.follows.set(followKey(accountId, nativeId), cb);
+    try {
+      await this.startFollow(accountId, nativeId, cb);
+    } catch (e) {
+      // Sem conexão: fica registrado e recomeça sozinho quando o PC voltar.
+      // Recusa do bridge (versão antiga, provider sem suporte): quem chamou decide.
+      if (e instanceof ConnectionError) {
+        this.retryFollowIfOpen(accountId, nativeId, cb);
+        return;
+      }
+      // Uma recusa atrasada não pode apagar o registro de outra abertura da tela.
+      const key = followKey(accountId, nativeId);
+      if (this.follows.get(key) === cb) this.follows.delete(key);
+      throw e;
+    }
+  }
+
+  /** Falha num follow em segundo plano (reconexão ou nova tentativa). */
+  private followFailed(accountId: string, nativeId: string, cb: FollowCallback, e: unknown) {
+    const key = followKey(accountId, nativeId);
+    if (e instanceof ConnectionError) {
+      this.retryFollowIfOpen(accountId, nativeId, cb);
+    } else if (this.follows.get(key) === cb) {
+      // Recusa definitiva (arquivo sumiu etc.): deixa de reassinar.
+      this.follows.delete(key);
+    }
+    cb.onError?.(e);
+  }
+
+  /**
+   * Tempo esgotado com o socket ainda aberto: o "onopen" não vai refazer o pedido, então tenta
+   * de novo daqui a pouco. Se a resposta antiga chegar depois, o bridge troca pelo pedido novo.
+   */
+  private retryFollowIfOpen(accountId: string, nativeId: string, cb: FollowCallback) {
+    if (this.ws?.readyState !== WebSocket.OPEN) return; // o "onopen" reassina quando voltar
+    setTimeout(() => {
+      if (this.follows.get(followKey(accountId, nativeId)) !== cb || this.ws?.readyState !== WebSocket.OPEN) return;
+      this.startFollow(accountId, nativeId, cb).catch((e) => this.followFailed(accountId, nativeId, cb, e));
+    }, 3000);
+  }
+
+  unfollow(accountId: string, nativeId: string) {
+    if (!this.follows.delete(followKey(accountId, nativeId))) return;
+    this.call("unfollow", { accountId, nativeId }).catch(() => undefined);
+  }
+
+  private async startFollow(accountId: string, nativeId: string, cb: FollowCallback) {
+    const res = await this.call<{ events: ChatEvent[] }>("follow", { accountId, nativeId });
+    // A tela pode ter saído enquanto o PC lia o arquivo: o "unfollow" dela pode ter chegado antes
+    // do "follow" terminar, então avisa de novo para o PC parar de ler.
+    if (this.follows.get(followKey(accountId, nativeId)) !== cb) {
+      if (!this.follows.has(followKey(accountId, nativeId))) this.call("unfollow", { accountId, nativeId }).catch(() => undefined);
+      return;
+    }
+    cb.onEvents(res.events, true);
+  }
+
   unsubscribe(sessionId: string) {
     this.subs.delete(sessionId);
     this.call("unsubscribe", { sessionId }).catch(() => undefined);
   }
 }
+
+export interface FollowCallback {
+  onEvents(events: ChatEvent[], reset: boolean): void;
+  onError?(e: unknown): void;
+}
+
+const followKey = (accountId: string, nativeId: string) => `${accountId}\n${nativeId}`;
+const splitFollowKey = (key: string) => key.split("\n") as [string, string];
 
 const connections = new Map<string, HostConnection>();
 

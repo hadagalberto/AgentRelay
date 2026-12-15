@@ -13,7 +13,18 @@ import type {
   PermissionRequest,
   SessionInfo,
   StartParams,
+  TranscriptFollow,
 } from "./types.js";
+
+type FollowListener = (events: ChatEvent[], reset: boolean) => void;
+
+/** Uma transcrição externa sendo acompanhada, compartilhada entre os apps conectados. */
+interface Follow {
+  ready: Promise<TranscriptFollow>;
+  events: ChatEvent[];
+  listeners: Set<FollowListener>;
+  seq: number;
+}
 
 interface LiveSession {
   info: SessionInfo;
@@ -32,6 +43,7 @@ export interface HubEvents {
 
 export class Hub extends EventEmitter {
   private sessions = new Map<string, LiveSession>();
+  private follows = new Map<string, Follow>();
   private seq = 0;
 
   constructor(
@@ -98,10 +110,10 @@ export class Hub extends EventEmitter {
             .catch(() => [] as HistoryItem[]),
         ),
     );
-    const live = new Set(this.list().map((s) => `${s.accountId}:${s.nativeId}`));
+    const live = new Set(this.list().map((s) => `${s.accountId}\n${s.nativeId}`));
     return all
       .flat()
-      .filter((h) => !live.has(`${h.accountId}:${h.nativeId}`))
+      .filter((h) => !live.has(`${h.accountId}\n${h.nativeId}`))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, limit);
   }
@@ -109,6 +121,65 @@ export class Hub extends EventEmitter {
   async transcript(accountId: string, nativeId: string) {
     const a = this.account(accountId);
     return this.provider(a).loadTranscript(a, nativeId);
+  }
+
+  /**
+   * Acompanha ao vivo, só lendo, uma sessão aberta fora do AgentRelay (CLI ou Desktop).
+   * Devolve o que já existe e chama `listener` com os eventos novos até `stop()`.
+   */
+  async follow(accountId: string, nativeId: string, listener: FollowListener) {
+    const a = this.account(accountId);
+    const provider = this.provider(a);
+    if (!provider.followTranscript) throw new Error(`O provider "${a.provider}" não suporta acompanhar ao vivo`);
+    // "\n" não aparece em IDs de conta nem de sessão (":" pode aparecer em IDs de conta manuais).
+    const key = `${accountId}\n${nativeId}`;
+    let f = this.follows.get(key);
+    if (!f) {
+      const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never };
+      const stamp = (evs: Omit<ChatEvent, "id" | "ts">[], ts: number) => {
+        const out: ChatEvent[] = [];
+        for (const e of evs) out.push({ ...e, id: `f${++created.seq}`, ts } as ChatEvent);
+        const max = this.cfg.maxEventsPerSession;
+        // Sem espalhar em push(...): uma transcrição longa passaria do limite de argumentos.
+        for (const e of out.length > max ? out.slice(out.length - max) : out) created.events.push(e);
+        if (created.events.length > max) created.events.splice(0, created.events.length - max);
+        return out;
+      };
+      created.ready = provider
+        .followTranscript(a, nativeId, (evs, reset) => {
+          if (reset) created.events = []; // arquivo recriado: o buffer antigo não vale mais
+          const out = stamp(evs, Date.now());
+          for (const l of created.listeners) l(reset ? [...created.events] : out, reset);
+        })
+        .then((tf) => {
+          try {
+            stamp(tf.initial, 0); // eventos antigos não têm hora conhecida
+          } catch (e) {
+            tf.stop(); // não deixa o leitor sem dono se a preparação falhar
+            throw e;
+          }
+          return tf;
+        });
+      created.ready.catch(() => this.follows.delete(key));
+      this.follows.set(key, created);
+      f = created;
+    }
+    const cur = f;
+    await cur.ready;
+    cur.listeners.add(listener);
+    let stopped = false;
+    return {
+      events: [...cur.events],
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        cur.listeners.delete(listener);
+        if (cur.listeners.size === 0 && this.follows.get(key) === cur) {
+          this.follows.delete(key);
+          cur.ready.then((tf) => tf.stop()).catch(() => undefined);
+        }
+      },
+    };
   }
 
   async create(accountId: string, params: StartParams & { title?: string }): Promise<SessionInfo> {
@@ -236,6 +307,8 @@ export class Hub extends EventEmitter {
 
   shutdown() {
     for (const id of [...this.sessions.keys()]) this.close(id);
+    for (const f of this.follows.values()) f.ready.then((tf) => tf.stop()).catch(() => undefined);
+    this.follows.clear();
   }
 
   private rejectAll(s: LiveSession, message = "Sessão encerrada") {

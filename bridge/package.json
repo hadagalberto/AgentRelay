@@ -4,10 +4,11 @@
   "description": "Controle pelo celular sessões do Claude Code (e outros agentes) de várias contas ao mesmo tempo",
   "scripts": {
     "dev": "tsx src/cli.ts",
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",
     "start": "node dist/cli.js start",
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
     "format": "prettier --write src"
   },
   "license": "MIT",
