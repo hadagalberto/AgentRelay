@@ -251,10 +251,11 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
-      contents: write # só para criar a tag cli-v* depois de publicar
+      contents: read
       id-token: write
     outputs:
       cli_mismatch: ${{ steps.npm.outputs.cli_mismatch }}
+      on_npm: ${{ steps.npm.outputs.on_npm }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -299,20 +300,56 @@ jobs:
               exit 1
             fi
             echo "::notice::@hadagalberto.junior/agentrelay@${VERSION} já está no npm com o mesmo tarball; pulando."
+            echo "on_npm=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # "latest" só avança: uma versão menor que a estável atual sai com a dist-tag "legacy".
           TAG=latest
-          [[ "$VERSION" == *-* ]] && TAG=next
-          npm publish "$TGZ" --access public --provenance --tag "$TAG"
+          if [[ "$VERSION" == *-* ]]; then
+            TAG=next
+          else
+            CURRENT="$(npm view @hadagalberto.junior/agentrelay dist-tags.latest 2>/dev/null || true)"
+            if [ -n "$CURRENT" ] && [ "$CURRENT" != "$VERSION" ] &&
+               [ "$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)" = "$CURRENT" ]; then
+              echo "::notice::$VERSION é menor que a latest ($CURRENT); publicando com a dist-tag legacy."
+              TAG=legacy
+            fi
+          fi
+          if npm publish "$TGZ" --access public --provenance --tag "$TAG"; then
+            echo "on_npm=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A publicação falhou: se outro run publicou a mesma versão com outros bytes, o Release não anexa este .tgz.
+          AFTER="$(npm view "@hadagalberto.junior/agentrelay@${VERSION}" dist.integrity 2>/dev/null || true)"
+          LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
+          if [ -n "$AFTER" ] && [ "$AFTER" != "$LOCAL" ]; then
+            echo "::error::Outra publicação de ${VERSION} chegou antes com outro conteúdo."
+            echo "cli_mismatch=true" >> "$GITHUB_OUTPUT"
+          elif [ "$AFTER" = "$LOCAL" ]; then
+            echo "on_npm=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit 1
+
+  cli-tag:
+    # Separado do npm para a permissão de escrita no repositório não ficar no job que publica.
+    if: ${{ !cancelled() && needs.version.outputs.create_tag == 'true' && needs.npm.outputs.on_npm == 'true' }}
+    needs: [version, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - name: Criar a tag do CLI
-        # Só cria a tag se a versão está de fato no npm (publicada agora ou antes).
-        if: needs.version.outputs.create_tag == 'true' && steps.npm.outputs.skipped != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-            echo "A tag $TAG já existe."
+          if SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha 2>/dev/null)"; then
+            if [ "$SHA" != "$GITHUB_SHA" ]; then
+              echo "::warning::A tag $TAG já existe em $SHA, não no commit publicado ($GITHUB_SHA)."
+            else
+              echo "A tag $TAG já existe neste commit."
+            fi
           else
             gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null
             echo "Tag $TAG criada em $GITHUB_SHA."
@@ -363,12 +400,20 @@ jobs:
           EOF
           # Se o release já existe (workflow repetido), só reenvia os arquivos.
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # Só substitui arquivos se a tag aponta para este commit; senão o Release é de outro build.
+            TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)"
+            if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error::O Release $TAG é do commit $TAG_SHA, não deste ($GITHUB_SHA). Nada foi enviado."
+              exit 1
+            fi
             if [ "$HAS_KEY" = true ]; then
               gh release upload "$TAG" dist/* --clobber
-            else
+            elif [ "$CLI_MISMATCH" != true ]; then
               # Sem a chave oficial, não substitui um APK já publicado por um assinado com a chave de debug.
               echo "::warning::Keystore indisponível; mantendo o APK já publicado e reenviando só o CLI."
               gh release upload "$TAG" dist/*.tgz --clobber
+            else
+              echo "::warning::Keystore indisponível e CLI divergente do npm; nada a reenviar."
             fi
           else
             # Cria a tag no commit deste run, se ela ainda não existe (release automático/manual).
