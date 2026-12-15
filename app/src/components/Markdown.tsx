@@ -9,8 +9,18 @@ import { makeStyles, mono, useColors, type Palette } from "@/lib/theme";
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const styles = useStyles();
   const colors = useColors();
+  // Textos muito grandes saem como texto simples, para o parser não travar a conversa.
+  if (text.length > MAX_MARKDOWN) {
+    return (
+      <Text style={styles.text} selectable>
+        {text}
+      </Text>
+    );
+  }
   return <View style={{ gap: 6 }}>{parseBlocks(text).map((b, i) => renderBlock(b, i, styles, colors))}</View>;
 });
+
+const MAX_MARKDOWN = 50_000;
 
 type Block =
   | { t: "code"; lang: string; body: string }

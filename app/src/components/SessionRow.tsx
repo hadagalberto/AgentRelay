@@ -23,14 +23,17 @@ export function StatusIcon({ status, colors }: { status: SessionStatus; colors: 
  * Uma sessão na lista. Quando há um único pedido de permissão simples, dá para
  * permitir ou negar ali mesmo, sem abrir a conversa.
  */
+const QUICK_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
+
 export function SessionRow({ item, onPress, showHost }: { item: SessionRef; onPress: () => void; showHost: boolean }) {
   const styles = useStyles();
   const colors = useColors();
   const { session: s, account } = item;
   const st = statusInfo(colors)[s.status];
   const pending = s.pendingPermissions;
-  const quick =
-    pending.length === 1 && !pending[0].questions?.length && pending[0].toolName !== "ExitPlanMode" ? pending[0] : undefined;
+  // Só ferramentas de leitura têm decisão rápida na lista: o resumo delas mostra tudo o que será feito.
+  // Edições, comandos e o resto abrem a sessão, onde o pedido aparece com a entrada completa.
+  const quick = pending.length === 1 && QUICK_TOOLS.has(pending[0].toolName) ? pending[0] : undefined;
   const [deciding, setDeciding] = useState(false);
   const status: SessionStatus = pending.length ? "waiting_input" : s.status;
 
