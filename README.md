@@ -1,6 +1,11 @@
 <div align="center">
 
-# AgentRelay
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="branding/logo-horizontal-claro.png">
+  <img alt="AgentRelay" src="branding/logo-horizontal-escuro.png" width="360">
+</picture>
+</h1>
 
 **Control the coding agents running on your computer from your phone, across multiple accounts at once.**
 
