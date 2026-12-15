@@ -110,10 +110,10 @@ export class Hub extends EventEmitter {
             .catch(() => [] as HistoryItem[]),
         ),
     );
-    const live = new Set(this.list().map((s) => `${s.accountId}:${s.nativeId}`));
+    const live = new Set(this.list().map((s) => `${s.accountId}\n${s.nativeId}`));
     return all
       .flat()
-      .filter((h) => !live.has(`${h.accountId}:${h.nativeId}`))
+      .filter((h) => !live.has(`${h.accountId}\n${h.nativeId}`))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, limit);
   }
@@ -131,7 +131,8 @@ export class Hub extends EventEmitter {
     const a = this.account(accountId);
     const provider = this.provider(a);
     if (!provider.followTranscript) throw new Error(`O provider "${a.provider}" não suporta acompanhar ao vivo`);
-    const key = `${accountId}:${nativeId}`;
+    // "\n" não aparece em IDs de conta nem de sessão (":" pode aparecer em IDs de conta manuais).
+    const key = `${accountId}\n${nativeId}`;
     let f = this.follows.get(key);
     if (!f) {
       const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never };

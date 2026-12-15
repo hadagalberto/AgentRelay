@@ -17,6 +17,9 @@ export interface TailChunk {
  * ficam no buffer até a quebra de linha chegar. Erros de leitura (arquivo
  * sumiu, sem permissão) não derrubam o processo: a próxima consulta tenta de novo.
  */
+/** Teto de bytes lidos por consulta: um arquivo enorme é entregue aos poucos, sem travar o processo. */
+export const MAX_BYTES_PER_POLL = 1024 * 1024;
+
 export class JsonlTail {
   private offset = 0;
   private partial: Buffer = Buffer.alloc(0);
@@ -47,7 +50,7 @@ export class JsonlTail {
 
   /** Uma consulta: entrega o que chegou desde a anterior. Exposto para testes. */
   poll() {
-    const chunk = this.readNew();
+    const chunk = this.readNew(MAX_BYTES_PER_POLL);
     if (chunk.lines.length || chunk.reset) {
       try {
         this.onChunk(chunk);
@@ -57,7 +60,7 @@ export class JsonlTail {
     }
   }
 
-  private readNew(): TailChunk {
+  private readNew(maxBytes = Infinity): TailChunk {
     let st: Stats;
     try {
       st = statSync(this.path);
@@ -76,13 +79,14 @@ export class JsonlTail {
     if (st.size === this.offset) return { lines: [], reset };
 
     const chunks: Buffer[] = [];
+    const stop = Math.min(st.size, this.offset + maxBytes);
     let pos = this.offset;
     let fd: number | undefined;
     try {
       fd = openSync(this.path, "r");
       const buf = Buffer.alloc(64 * 1024);
-      while (pos < st.size) {
-        const n = readSync(fd, buf, 0, Math.min(buf.length, st.size - pos), pos);
+      while (pos < stop) {
+        const n = readSync(fd, buf, 0, Math.min(buf.length, stop - pos), pos);
         if (n <= 0) break;
         chunks.push(Buffer.from(buf.subarray(0, n)));
         pos += n;

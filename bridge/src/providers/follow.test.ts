@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { ClaudeProvider, findTranscriptFile, normalizeTranscriptLines } from "./claude.js";
-import { JsonlTail } from "./tail.js";
+import { JsonlTail, MAX_BYTES_PER_POLL } from "./tail.js";
 
 const dir = mkdtempSync(join(tmpdir(), "agentrelay-follow-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -152,4 +152,22 @@ test("ClaudeProvider.followTranscript devolve o histórico e acompanha o que che
   } finally {
     follow.stop();
   }
+});
+
+test("JsonlTail entrega um arquivo grande aos poucos, sem perder linhas", () => {
+  const file = join(dir, "big.jsonl");
+  writeFileSync(file, "");
+  const got: unknown[] = [];
+  const tail = new JsonlTail(file, ({ lines }) => got.push(...lines));
+  tail.readExisting();
+  const pad = "x".repeat(1000);
+  const total = Math.ceil((MAX_BYTES_PER_POLL * 2.5) / 1020);
+  let text = "";
+  for (let i = 0; i < total; i++) text += JSON.stringify({ i, pad }) + "\n";
+  appendFileSync(file, text);
+  tail.poll();
+  assert.ok(got.length > 0 && got.length < total, "primeira consulta deve trazer só uma parte");
+  for (let k = 0; k < 5; k++) tail.poll();
+  assert.equal(got.length, total);
+  assert.deepEqual(got.map((l: any) => l.i), Array.from({ length: total }, (_, i) => i));
 });

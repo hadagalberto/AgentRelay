@@ -194,11 +194,7 @@ class HostConnection {
         // Volta a acompanhar as sessões externas; a lista é recarregada inteira.
         for (const [key, cb] of this.follows) {
           const [accountId, nativeId] = splitFollowKey(key);
-          this.startFollow(accountId, nativeId, cb).catch((e) => {
-            // Recusa definitiva (arquivo sumiu, etc.): deixa de reassinar; falha de transporte fica.
-            if (!(e instanceof ConnectionError) && this.follows.get(key) === cb) this.follows.delete(key);
-            cb.onError?.(e);
-          });
+          this.startFollow(accountId, nativeId, cb).catch((e) => this.followFailed(accountId, nativeId, cb, e));
         }
       } catch (e: any) {
         patchHost(this.host.id, () => ({ error: String(e?.message ?? e) }));
@@ -312,12 +308,39 @@ class HostConnection {
     } catch (e) {
       // Sem conexão: fica registrado e recomeça sozinho quando o PC voltar.
       // Recusa do bridge (versão antiga, provider sem suporte): quem chamou decide.
-      if (e instanceof ConnectionError) return;
+      if (e instanceof ConnectionError) {
+        this.retryFollowIfOpen(accountId, nativeId, cb);
+        return;
+      }
       // Uma recusa atrasada não pode apagar o registro de outra abertura da tela.
       const key = followKey(accountId, nativeId);
       if (this.follows.get(key) === cb) this.follows.delete(key);
       throw e;
     }
+  }
+
+  /** Falha num follow em segundo plano (reconexão ou nova tentativa). */
+  private followFailed(accountId: string, nativeId: string, cb: FollowCallback, e: unknown) {
+    const key = followKey(accountId, nativeId);
+    if (e instanceof ConnectionError) {
+      this.retryFollowIfOpen(accountId, nativeId, cb);
+    } else if (this.follows.get(key) === cb) {
+      // Recusa definitiva (arquivo sumiu etc.): deixa de reassinar.
+      this.follows.delete(key);
+    }
+    cb.onError?.(e);
+  }
+
+  /**
+   * Tempo esgotado com o socket ainda aberto: o "onopen" não vai refazer o pedido, então tenta
+   * de novo daqui a pouco. Se a resposta antiga chegar depois, o bridge troca pelo pedido novo.
+   */
+  private retryFollowIfOpen(accountId: string, nativeId: string, cb: FollowCallback) {
+    if (this.ws?.readyState !== WebSocket.OPEN) return; // o "onopen" reassina quando voltar
+    setTimeout(() => {
+      if (this.follows.get(followKey(accountId, nativeId)) !== cb || this.ws?.readyState !== WebSocket.OPEN) return;
+      this.startFollow(accountId, nativeId, cb).catch((e) => this.followFailed(accountId, nativeId, cb, e));
+    }, 3000);
   }
 
   unfollow(accountId: string, nativeId: string) {
