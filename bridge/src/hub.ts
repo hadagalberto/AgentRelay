@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
-import type { BridgeConfig } from "./config.js";
+import { join } from "node:path";
+import { DATA_DIR, type BridgeConfig } from "./config.js";
+import { OwnerStore, resolveOwner, sameProfileDir } from "./owners.js";
+import { claudeProfileDir, findTranscriptFile, importTranscript } from "./providers/claude.js";
 import type {
   AccountConfig,
   AgentProvider,
@@ -45,10 +48,13 @@ export class Hub extends EventEmitter {
   private sessions = new Map<string, LiveSession>();
   private follows = new Map<string, Follow>();
   private seq = 0;
+  /** Pasta onde cada sessão do histórico foi achada (pode não ser a da conta dona). */
+  private sessionDirs = new Map<string, string>();
 
   constructor(
     private cfg: BridgeConfig,
     private providers: Map<string, AgentProvider>,
+    private owners = new OwnerStore(join(DATA_DIR, "owners.json")),
   ) {
     super();
   }
@@ -100,27 +106,71 @@ export class Hub extends EventEmitter {
   }
 
   async history(accountId: string | undefined, limit: number): Promise<HistoryItem[]> {
-    const accounts = accountId ? [this.account(accountId)] : this.cfg.accounts;
-    const all = await Promise.all(
-      accounts
-        .filter((a) => this.providers.has(a.provider))
-        .map((a) =>
-          this.provider(a)
-            .listHistory(a, limit)
-            .catch(() => [] as HistoryItem[]),
-        ),
+    if (accountId) this.account(accountId); // erro claro para conta inexistente
+    const usable = this.cfg.accounts.filter((a) => this.providers.has(a.provider));
+    const claude = usable.filter((a) => a.provider === "claude");
+    const others = usable.filter((a) => a.provider !== "claude" && (!accountId || a.id === accountId));
+
+    // Claude: lê cada pasta de perfil uma vez e decide a conta de cada sessão, porque
+    // Desktop e CLI de contas diferentes podem gravar na mesma pasta.
+    const dirs: string[] = [];
+    for (const a of claude) {
+      const d = claudeProfileDir(a);
+      if (!dirs.some((x) => sameProfileDir(x, d))) dirs.push(d);
+    }
+    const fromClaude = await Promise.all(
+      dirs.map(async (dir) => {
+        const rep = claude.find((a) => sameProfileDir(claudeProfileDir(a), dir))!;
+        const items = await this.provider(rep)
+          .listHistory({ ...rep, profileDir: dir }, limit)
+          .catch(() => [] as HistoryItem[]);
+        const out: HistoryItem[] = [];
+        for (const h of items) {
+          const owner = resolveOwner(claude, claudeProfileDir, dir, h.nativeId, h.source, this.owners);
+          if (!owner) continue;
+          this.sessionDirs.set(h.nativeId, dir);
+          out.push({ ...h, accountId: owner.id });
+        }
+        return out;
+      }),
     );
+    const fromOthers = await Promise.all(
+      others.map((a) =>
+        this.provider(a)
+          .listHistory(a, limit)
+          .catch(() => [] as HistoryItem[]),
+      ),
+    );
+
     const live = new Set(this.list().map((s) => `${s.accountId}\n${s.nativeId}`));
-    return all
-      .flat()
+    return [...fromClaude.flat(), ...fromOthers.flat()]
+      .filter((h) => !accountId || h.accountId === accountId)
       .filter((h) => !live.has(`${h.accountId}\n${h.nativeId}`))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, limit);
   }
 
+  /**
+   * A conta com a pasta onde a sessão está gravada. Para o Claude, a sessão pode estar
+   * na pasta de outra conta (histórico compartilhado); nos demais casos é a própria conta.
+   */
+  private withSessionDir(a: AccountConfig, nativeId: string): AccountConfig {
+    if (a.provider !== "claude") return a;
+    const own = claudeProfileDir(a);
+    let dir = this.sessionDirs.get(nativeId);
+    if (!dir) {
+      if (findTranscriptFile(own, nativeId)) return a;
+      dir = this.cfg.accounts
+        .filter((x) => x.provider === "claude")
+        .map(claudeProfileDir)
+        .find((d) => findTranscriptFile(d, nativeId));
+    }
+    return dir && !sameProfileDir(dir, own) ? { ...a, profileDir: dir } : a;
+  }
+
   async transcript(accountId: string, nativeId: string) {
     const a = this.account(accountId);
-    return this.provider(a).loadTranscript(a, nativeId);
+    return this.provider(a).loadTranscript(this.withSessionDir(a, nativeId), nativeId);
   }
 
   /**
@@ -146,7 +196,7 @@ export class Hub extends EventEmitter {
         return out;
       };
       created.ready = provider
-        .followTranscript(a, nativeId, (evs, reset) => {
+        .followTranscript(this.withSessionDir(a, nativeId), nativeId, (evs, reset) => {
           if (reset) created.events = []; // arquivo recriado: o buffer antigo não vale mais
           const out = stamp(evs, Date.now());
           for (const l of created.listeners) l(reset ? [...created.events] : out, reset);
@@ -210,6 +260,12 @@ export class Hub extends EventEmitter {
     };
     this.sessions.set(id, session);
 
+    if (params.resumeNativeId && account.provider === "claude") {
+      // Sessão gravada na pasta de outra conta: copia para a pasta desta antes de retomar.
+      const from = this.withSessionDir(account, params.resumeNativeId);
+      if (from !== account) importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId);
+      this.owners.set(params.resumeNativeId, accountId);
+    }
     if (params.resumeNativeId) {
       // Mostra o histórico antes das mensagens novas.
       const old = await provider.loadTranscript(account, params.resumeNativeId).catch(() => []);
@@ -224,6 +280,7 @@ export class Hub extends EventEmitter {
       {
         event: (ev) => this.push(session, ev as ChatEvent),
         nativeId: (nid) => {
+          this.owners.set(nid, accountId);
           if (session.info.nativeId !== nid) this.update(session, { nativeId: nid });
         },
         model: (m) => this.update(session, { model: m }),

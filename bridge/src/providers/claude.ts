@@ -7,9 +7,9 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { existsSync, readdirSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { JsonlTail } from "./tail.js";
 import type {
   AccountConfig,
@@ -47,6 +47,39 @@ export function findTranscriptFile(profileDir: string, nativeId: string): string
     if (existsSync(f)) return f;
   }
   return undefined;
+}
+
+/** Bytes lidos do começo da transcrição para achar a origem (a 1ª mensagem já traz o campo). */
+const SOURCE_PROBE_BYTES = 64 * 1024;
+
+/** Origem da sessão (`entrypoint` gravado pelo CLI): "cli", "claude-desktop", "sdk-ts"... */
+export function readTranscriptSource(file: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const buf = Buffer.alloc(SOURCE_PROBE_BYTES);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return /"entrypoint"\s*:\s*"([^"\\]{1,64})"/.exec(buf.toString("utf8", 0, n))?.[1];
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * Copia a transcrição de outra pasta de perfil para a da conta, para que ela possa retomar
+ * uma sessão que outra conta gravou (ex.: sessão do Desktop em ~/.claude retomada por uma
+ * conta com pasta própria). Não sobrescreve uma cópia que já exista.
+ */
+export function importTranscript(fromDir: string, toDir: string, nativeId: string): boolean {
+  const src = findTranscriptFile(fromDir, nativeId);
+  if (!src) return false;
+  const dest = join(toDir, "projects", basename(dirname(src)), `${nativeId}.jsonl`);
+  if (existsSync(dest)) return true;
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(src, dest);
+  return true;
 }
 
 /** Converte linhas cruas do .jsonl em eventos, ignorando subagentes e metadados. */
@@ -234,11 +267,21 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
   }
 }
 
+function sourceOf(dir: string, nativeId: string) {
+  try {
+    const f = findTranscriptFile(dir, nativeId);
+    return f ? readTranscriptSource(f) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class ClaudeProvider implements AgentProvider {
   readonly kind = "claude";
 
   async listHistory(account: AccountConfig, limit: number): Promise<HistoryItem[]> {
     const sessions = await withAccountEnv(account, () => listSessions({ limit }));
+    const dir = claudeProfileDir(account);
     return sessions
       .map((s) => ({
         nativeId: s.sessionId,
@@ -248,6 +291,7 @@ export class ClaudeProvider implements AgentProvider {
         gitBranch: s.gitBranch,
         updatedAt: s.lastModified,
         active: Date.now() - s.lastModified < ACTIVE_WINDOW_MS,
+        source: sourceOf(dir, s.sessionId),
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }

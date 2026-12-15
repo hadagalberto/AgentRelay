@@ -1,0 +1,77 @@
+// Quem é dono de cada sessão quando várias contas gravam o histórico na mesma pasta.
+//
+// O Claude Desktop e o CLI gravam as transcrições em ~/.claude/projects mesmo quando
+// estão logados em contas diferentes. A pasta, sozinha, não diz de qual conta é a sessão.
+// A atribuição usa, nesta ordem:
+//   1. sessões abertas pelo próprio AgentRelay (sabemos com que conta foram criadas);
+//   2. a origem gravada na transcrição (`entrypoint`: "cli", "claude-desktop", "claude-vscode"...)
+//      comparada com `sources` de cada conta;
+//   3. a conta dona da pasta (a primeira, se houver mais de uma).
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import type { AccountConfig } from "./types.js";
+
+/** Lembra com que conta o AgentRelay abriu cada sessão (id nativo → id da conta). */
+export class OwnerStore {
+  private map = new Map<string, string>();
+
+  constructor(private file?: string) {
+    if (!file || !existsSync(file)) return;
+    try {
+      const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+      for (const [k, v] of Object.entries(raw)) if (typeof v === "string") this.map.set(k, v);
+    } catch {
+      /* arquivo corrompido: recomeça vazio */
+    }
+  }
+
+  get(nativeId: string) {
+    return this.map.get(nativeId);
+  }
+
+  set(nativeId: string, accountId: string) {
+    if (this.map.get(nativeId) === accountId) return;
+    this.map.set(nativeId, accountId);
+    if (!this.file) return;
+    try {
+      mkdirSync(dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map), null, 2), { mode: 0o600 });
+      renameSync(tmp, this.file);
+    } catch {
+      /* sem disco: a atribuição vale só até o bridge reiniciar */
+    }
+  }
+}
+
+/** Compara pastas de perfil sem diferenciar maiúsculas (Windows/macOS). */
+export function sameProfileDir(a: string, b: string) {
+  return resolve(a).toLowerCase() === resolve(b).toLowerCase();
+}
+
+/**
+ * Decide a conta de uma sessão achada em `dir`.
+ * `dirOf` devolve a pasta efetiva de cada conta (ex.: ~/.claude quando profileDir é vazio).
+ */
+export function resolveOwner(
+  accounts: AccountConfig[],
+  dirOf: (a: AccountConfig) => string,
+  dir: string,
+  nativeId: string,
+  source: string | undefined,
+  owners: OwnerStore,
+): AccountConfig | undefined {
+  const known = owners.get(nativeId);
+  const byId = known ? accounts.find((a) => a.id === known) : undefined;
+  if (byId) return byId;
+
+  const inDir = accounts.filter((a) => sameProfileDir(dirOf(a), dir));
+  if (source) {
+    const claims = accounts.filter((a) => a.sources?.includes(source));
+    const match = claims.find((a) => inDir.includes(a)) ?? claims[0];
+    if (match) return match;
+  }
+  // Sem regra para esta origem: fica com a conta da pasta que não restringe origens.
+  return inDir.find((a) => !a.sources?.length) ?? inDir[0];
+}

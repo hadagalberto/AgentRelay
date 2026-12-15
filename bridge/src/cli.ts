@@ -18,7 +18,7 @@ import {
   setConfigPath,
   type BridgeConfig,
 } from "./config.js";
-import { claudeEnv } from "./providers/claude.js";
+import { claudeEnv, claudeProfileDir, readTranscriptSource } from "./providers/claude.js";
 import { discoverEndpoints, tailscaleServeActive, tailscaleStatus } from "./remote.js";
 import { printPairing, startServer, VERSION } from "./server.js";
 import type { AccountConfig } from "./types.js";
@@ -266,7 +266,8 @@ async function accounts() {
   if (!cfg.accounts.length) return console.log("Nenhuma conta. Rode: agentrelay setup");
   for (const a of cfg.accounts) {
     const auth = a.provider === "claude" ? describeAuth(authStatus(a)) : c.dim("(sem verificação)");
-    console.log(`• ${c.bold(a.id)}  ${a.name} [${a.provider}]  ${c.dim(a.profileDir ?? "~/.claude")}\n    ${auth}`);
+    const src = a.sources?.length ? `  origens: ${a.sources.join(", ")}` : "";
+    console.log(`• ${c.bold(a.id)}  ${a.name} [${a.provider}]  ${c.dim(a.profileDir ?? "~/.claude")}${src}\n    ${auth}`);
   }
 }
 
@@ -281,6 +282,8 @@ async function accountAdd() {
   const id = explicitId ?? uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
   const profileDir = flags.default ? undefined : (expandHome(str("dir")) ?? join(homedir(), `.claude-${id}`));
   const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
+  const sources = parseSources(str("sources") ?? str("source"));
+  if (sources?.length) acc.sources = sources;
   cfg.accounts.push(acc);
   saveConfig(cfg);
   console.log(c.green(`Conta "${name}" (${id}) adicionada${profileDir ? ` usando ${profileDir}` : ""}.`));
@@ -290,6 +293,70 @@ async function accountAdd() {
     if (go) process.exit(await login(acc));
   }
   closePrompt();
+}
+
+/** "cli, claude-desktop" → ["cli", "claude-desktop"]; "nenhuma"/"none" → []. */
+function parseSources(v: string | undefined): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (/^(none|nenhuma|-)$/i.test(v.trim())) return [];
+  return [...new Set(v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
+}
+
+/** Quantas sessões de cada origem existem em cada pasta de perfil (ajuda a escolher as origens). */
+function sourceStats(cfg: BridgeConfig) {
+  const dirs = new Map<string, Map<string, number>>();
+  for (const a of cfg.accounts.filter((x) => x.provider === "claude")) {
+    const dir = claudeProfileDir(a);
+    if ([...dirs.keys()].some((d) => sameDir(d, dir))) continue;
+    const counts = new Map<string, number>();
+    const root = join(dir, "projects");
+    let folders: string[] = [];
+    try {
+      folders = readdirSync(root);
+    } catch {
+      /* pasta sem histórico */
+    }
+    for (const f of folders) {
+      let files: string[] = [];
+      try {
+        files = readdirSync(join(root, f)).filter((x) => x.endsWith(".jsonl"));
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        const src = readTranscriptSource(join(root, f, file)) ?? "desconhecida";
+        counts.set(src, (counts.get(src) ?? 0) + 1);
+      }
+    }
+    dirs.set(dir, counts);
+  }
+  return dirs;
+}
+
+function accountSources() {
+  const cfg = loadConfig();
+  const id = pos[2];
+  const a = cfg.accounts.find((x) => x.id === id);
+  if (!a) {
+    if (id) fail(`Conta "${id}" não existe.`);
+    console.log(c.bold("Sessões no histórico por origem:"));
+    for (const [dir, counts] of sourceStats(cfg)) {
+      const list = [...counts].map(([k, n]) => `${k} (${n})`).join(", ") || "nenhuma sessão";
+      console.log(`  ${dir}: ${list}`);
+    }
+    console.log(`\nUse: agentrelay account sources <id> cli,claude-desktop   (ou "nenhuma" para limpar)`);
+    return;
+  }
+  const list = parseSources(pos.slice(3).join(",") || undefined);
+  if (list === undefined) {
+    console.log(`${a.id}: ${a.sources?.length ? a.sources.join(", ") : "(sessões da própria pasta)"}`);
+    return;
+  }
+  if (list.length) a.sources = list;
+  else delete a.sources;
+  saveConfig(cfg);
+  console.log(c.green(`Conta "${a.id}": ${list.length ? `sessões de ${list.join(", ")}` : "sessões da própria pasta"}.`));
+  console.log(c.dim("Reinicie o agentrelay para aplicar."));
 }
 
 function accountRemove() {
@@ -382,6 +449,10 @@ ${c.bold("Uso")}
   agentrelay accounts                lista as contas e o status do login
   agentrelay account add [nome]      adiciona uma conta (--dir pasta, --default usa ~/.claude)
   agentrelay account remove <id>     remove uma conta do AgentRelay
+  agentrelay account sources [id] [origens]
+                                     quais sessões externas são desta conta, pela
+                                     origem (cli, claude-desktop, claude-vscode...).
+                                     Sem argumentos, mostra as origens no histórico
   agentrelay login <id>              faz login numa conta (abre o navegador)
 
   agentrelay project add <pasta>     adiciona um atalho de pasta no app
@@ -418,6 +489,7 @@ async function main() {
     case "account":
       if (sub === "add") return accountAdd();
       if (sub === "remove" || sub === "rm") return accountRemove();
+      if (sub === "sources" || sub === "source" || sub === "origens") return accountSources();
       if (sub === "list" || !sub) return accounts();
       return fail(`Subcomando desconhecido: account ${sub}`);
     case "login":
