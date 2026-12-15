@@ -71,6 +71,8 @@ export interface HistoryItem {
   cwd?: string;
   gitBranch?: string;
   updatedAt: number;
+  /** Arquivo alterado nos últimos minutos: provavelmente aberta no terminal ou no Desktop. */
+  active?: boolean;
 }
 
 export interface HelloData {
@@ -91,7 +93,8 @@ export type ServerPush =
   | { type: "session"; session: SessionInfo }
   | { type: "removed"; sessionId: string }
   | { type: "event"; sessionId: string; event: ChatEvent }
-  | { type: "permission"; request: PermissionRequest; session: SessionInfo };
+  | { type: "permission"; request: PermissionRequest; session: SessionInfo }
+  | { type: "follow_event"; accountId: string; nativeId: string; events: ChatEvent[] };
 
 export const PERMISSION_MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "default", label: "Perguntar", hint: "Pede aprovação para editar e rodar comandos" },

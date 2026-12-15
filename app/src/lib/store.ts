@@ -107,6 +107,8 @@ class HostConnection {
   private seq = 0;
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private subs = new Set<string>();
+  /** Sessões externas acompanhadas ao vivo: "conta:idNativo" -> callback da tela. */
+  private follows = new Map<string, FollowCallback>();
   private retry = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -186,6 +188,11 @@ class HostConnection {
         }));
         // Reassina as sessões abertas, pedindo só o que chegou desde a desconexão.
         for (const id of this.subs) this.subscribe(id).catch(() => undefined);
+        // Volta a acompanhar as sessões externas; a lista é recarregada inteira.
+        for (const [key, cb] of this.follows) {
+          const [accountId, nativeId] = splitFollowKey(key);
+          this.startFollow(accountId, nativeId, cb).catch((e) => cb.onError?.(e));
+        }
       } catch (e: any) {
         patchHost(this.host.id, () => ({ error: String(e?.message ?? e) }));
       }
@@ -248,6 +255,9 @@ class HostConnection {
         });
         break;
       }
+      case "follow_event":
+        this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, false);
+        break;
       case "permission": {
         const key = sessionKey(hostId, m.session.id);
         const acc = useStore.getState().hostState[hostId]?.accounts.find((a) => a.id === m.session.accountId);
@@ -284,11 +294,44 @@ class HostConnection {
     patchHost(this.host.id, (s) => ({ sessions: { ...s.sessions, [sessionId]: snap.info } }));
   }
 
+  /**
+   * Acompanha ao vivo, só lendo, uma sessão aberta fora do app (terminal ou Desktop).
+   * `onEvents(events, true)` traz a lista inteira (início ou reconexão); `false` traz só os novos.
+   */
+  async follow(accountId: string, nativeId: string, cb: FollowCallback) {
+    this.follows.set(followKey(accountId, nativeId), cb);
+    await this.startFollow(accountId, nativeId, cb);
+  }
+
+  unfollow(accountId: string, nativeId: string) {
+    if (!this.follows.delete(followKey(accountId, nativeId))) return;
+    this.call("unfollow", { accountId, nativeId }).catch(() => undefined);
+  }
+
+  private async startFollow(accountId: string, nativeId: string, cb: FollowCallback) {
+    const res = await this.call<{ events: ChatEvent[] }>("follow", { accountId, nativeId });
+    // A tela pode ter saído enquanto o PC lia o arquivo: o "unfollow" dela pode ter chegado antes
+    // do "follow" terminar, então avisa de novo para o PC parar de ler.
+    if (this.follows.get(followKey(accountId, nativeId)) !== cb) {
+      if (!this.follows.has(followKey(accountId, nativeId))) this.call("unfollow", { accountId, nativeId }).catch(() => undefined);
+      return;
+    }
+    cb.onEvents(res.events, true);
+  }
+
   unsubscribe(sessionId: string) {
     this.subs.delete(sessionId);
     this.call("unsubscribe", { sessionId }).catch(() => undefined);
   }
 }
+
+export interface FollowCallback {
+  onEvents(events: ChatEvent[], reset: boolean): void;
+  onError?(e: unknown): void;
+}
+
+const followKey = (accountId: string, nativeId: string) => `${accountId}\n${nativeId}`;
+const splitFollowKey = (key: string) => key.split("\n") as [string, string];
 
 const connections = new Map<string, HostConnection>();
 

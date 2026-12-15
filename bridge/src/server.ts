@@ -64,6 +64,10 @@ export function startServer(cfg: BridgeConfig) {
   interface Client {
     ws: WebSocket;
     subs: Set<string>;
+    /** Transcrições externas acompanhadas ao vivo: "conta:idNativo" -> parar. */
+    follows: Map<string, () => void>;
+    /** Pedido de follow mais recente por chave; um unfollow no meio da leitura o invalida. */
+    followReqs: Map<string, object>;
     alive: boolean;
   }
   const clients = new Set<Client>();
@@ -137,6 +141,39 @@ export function startServer(cfg: BridgeConfig) {
       c.subs.add(info.id);
       return info;
     },
+    follow: async (c, m) => {
+      const accountId = String(m.accountId ?? "");
+      const nativeId = String(m.nativeId ?? "");
+      const key = `${accountId}:${nativeId}`;
+      c.follows.get(key)?.();
+      c.follows.delete(key);
+      const req = {};
+      c.followReqs.set(key, req);
+      let f: Awaited<ReturnType<typeof hub.follow>>;
+      try {
+        f = await hub.follow(accountId, nativeId, (events) =>
+          send(c, { type: "follow_event", accountId, nativeId, events }),
+        );
+      } catch (e) {
+        if (c.followReqs.get(key) === req) c.followReqs.delete(key);
+        throw e;
+      }
+      const current = c.followReqs.get(key) === req;
+      if (current) c.followReqs.delete(key);
+      if (!current || !clients.has(c)) {
+        f.stop(); // o app desconectou, desistiu ou pediu de novo enquanto o arquivo era lido
+        return { events: [] };
+      }
+      c.follows.set(key, f.stop);
+      return { events: f.events };
+    },
+    unfollow: (c, m) => {
+      const key = `${m.accountId}:${m.nativeId}`;
+      c.followReqs.delete(key);
+      c.follows.get(key)?.();
+      c.follows.delete(key);
+      return true;
+    },
     subscribe: (c, m) => {
       const snap = hub.snapshot(m.sessionId, Number(m.afterId) || 0);
       c.subs.add(m.sessionId);
@@ -161,12 +198,14 @@ export function startServer(cfg: BridgeConfig) {
   };
 
   wss.on("connection", (ws, req) => {
-    const c: Client = { ws, subs: new Set(), alive: true };
+    const c: Client = { ws, subs: new Set(), follows: new Map(), followReqs: new Map(), alive: true };
     clients.add(c);
     console.log(`[ws] app conectado de ${req.socket.remoteAddress} (${clients.size} conectado(s))`);
     ws.on("pong", () => (c.alive = true));
     ws.on("close", () => {
       clients.delete(c);
+      for (const stop of c.follows.values()) stop();
+      c.follows.clear();
       console.log(`[ws] app desconectado (${clients.size} conectado(s))`);
     });
     ws.on("message", async (raw) => {

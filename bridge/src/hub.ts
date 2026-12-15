@@ -13,7 +13,18 @@ import type {
   PermissionRequest,
   SessionInfo,
   StartParams,
+  TranscriptFollow,
 } from "./types.js";
+
+type FollowListener = (events: ChatEvent[]) => void;
+
+/** Uma transcrição externa sendo acompanhada, compartilhada entre os apps conectados. */
+interface Follow {
+  ready: Promise<TranscriptFollow>;
+  events: ChatEvent[];
+  listeners: Set<FollowListener>;
+  seq: number;
+}
 
 interface LiveSession {
   info: SessionInfo;
@@ -32,6 +43,7 @@ export interface HubEvents {
 
 export class Hub extends EventEmitter {
   private sessions = new Map<string, LiveSession>();
+  private follows = new Map<string, Follow>();
   private seq = 0;
 
   constructor(
@@ -109,6 +121,56 @@ export class Hub extends EventEmitter {
   async transcript(accountId: string, nativeId: string) {
     const a = this.account(accountId);
     return this.provider(a).loadTranscript(a, nativeId);
+  }
+
+  /**
+   * Acompanha ao vivo, só lendo, uma sessão aberta fora do AgentRelay (CLI ou Desktop).
+   * Devolve o que já existe e chama `listener` com os eventos novos até `stop()`.
+   */
+  async follow(accountId: string, nativeId: string, listener: FollowListener) {
+    const a = this.account(accountId);
+    const provider = this.provider(a);
+    if (!provider.followTranscript) throw new Error(`O provider "${a.provider}" não suporta acompanhar ao vivo`);
+    const key = `${accountId}:${nativeId}`;
+    let f = this.follows.get(key);
+    if (!f) {
+      const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never };
+      const stamp = (evs: Omit<ChatEvent, "id" | "ts">[]) => {
+        const out = evs.map((e) => ({ ...e, id: `f${++created.seq}`, ts: Date.now() }) as ChatEvent);
+        created.events.push(...out);
+        const max = this.cfg.maxEventsPerSession;
+        if (created.events.length > max) created.events.splice(0, created.events.length - max);
+        return out;
+      };
+      created.ready = provider
+        .followTranscript(a, nativeId, (evs) => {
+          const out = stamp(evs);
+          for (const l of created.listeners) l(out);
+        })
+        .then((tf) => {
+          for (const e of stamp(tf.initial)) e.ts = 0; // eventos antigos não têm hora conhecida
+          return tf;
+        });
+      created.ready.catch(() => this.follows.delete(key));
+      this.follows.set(key, created);
+      f = created;
+    }
+    const cur = f;
+    await cur.ready;
+    cur.listeners.add(listener);
+    let stopped = false;
+    return {
+      events: [...cur.events],
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        cur.listeners.delete(listener);
+        if (cur.listeners.size === 0 && this.follows.get(key) === cur) {
+          this.follows.delete(key);
+          cur.ready.then((tf) => tf.stop()).catch(() => undefined);
+        }
+      },
+    };
   }
 
   async create(accountId: string, params: StartParams & { title?: string }): Promise<SessionInfo> {
@@ -236,6 +298,8 @@ export class Hub extends EventEmitter {
 
   shutdown() {
     for (const id of [...this.sessions.keys()]) this.close(id);
+    for (const f of this.follows.values()) f.ready.then((tf) => tf.stop()).catch(() => undefined);
+    this.follows.clear();
   }
 
   private rejectAll(s: LiveSession, message = "Sessão encerrada") {

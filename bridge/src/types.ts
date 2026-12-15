@@ -114,6 +114,15 @@ export interface HistoryItem {
   cwd?: string;
   gitBranch?: string;
   updatedAt: number;
+  /** Arquivo da sessão mudou há pouco: provavelmente ainda aberta no CLI/Desktop. */
+  active?: boolean;
+}
+
+/** Acompanhamento ao vivo (somente leitura) de uma sessão aberta fora do AgentRelay. */
+export interface TranscriptFollow {
+  /** Eventos que já estavam no disco quando o acompanhamento começou. */
+  initial: Omit<ChatEvent, "id" | "ts">[];
+  stop(): void;
 }
 
 export interface StartParams {
@@ -153,6 +162,15 @@ export interface AgentProvider {
   listHistory(account: AccountConfig, limit: number): Promise<HistoryItem[]>;
   /** Transcrição de uma sessão antiga, para mostrar antes de retomar. */
   loadTranscript(account: AccountConfig, nativeId: string): Promise<ChatEvent[]>;
+  /**
+   * Acompanha a transcrição no disco e chama `onEvents` a cada trecho novo,
+   * sem interferir na sessão (que pode estar aberta num terminal ou no Desktop).
+   */
+  followTranscript?(
+    account: AccountConfig,
+    nativeId: string,
+    onEvents: (events: Omit<ChatEvent, "id" | "ts">[]) => void,
+  ): Promise<TranscriptFollow>;
   /** Inicia (ou retoma) uma sessão viva. */
   start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun;
 }

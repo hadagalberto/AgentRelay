@@ -7,8 +7,10 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { JsonlTail } from "./tail.js";
 import type {
   AccountConfig,
   AgentProvider,
@@ -19,7 +21,45 @@ import type {
   Question,
   SessionSink,
   StartParams,
+  TranscriptFollow,
 } from "../types.js";
+
+/** Sessão cujo arquivo mudou neste intervalo é mostrada como "ao vivo". */
+export const ACTIVE_WINDOW_MS = 2 * 60_000;
+
+/**
+ * Acha o .jsonl da sessão em <perfil>/projects/<pasta codificada>/<id>.jsonl.
+ * O id vem do app, então só aceitamos o formato de um UUID (sem barras nem "..").
+ */
+export function findTranscriptFile(profileDir: string, nativeId: string): string | undefined {
+  if (!/^[0-9a-zA-Z-]{8,64}$/.test(nativeId)) throw new Error("ID de sessão inválido");
+  const root = join(profileDir, "projects");
+  let dirs: string[];
+  try {
+    dirs = readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch {
+    return undefined;
+  }
+  for (const d of dirs) {
+    const f = join(root, d, `${nativeId}.jsonl`);
+    if (existsSync(f)) return f;
+  }
+  return undefined;
+}
+
+/** Converte linhas cruas do .jsonl em eventos, ignorando subagentes e metadados. */
+export function normalizeTranscriptLines(lines: unknown[]): Omit<ChatEvent, "id" | "ts">[] {
+  const out: Omit<ChatEvent, "id" | "ts">[] = [];
+  for (const raw of lines) {
+    const m = raw as any;
+    if (!m || (m.type !== "user" && m.type !== "assistant")) continue;
+    if (m.isSidechain || m.isMeta || m.parent_tool_use_id) continue;
+    out.push(...normalizeMessage(m));
+  }
+  return out;
+}
 
 /** Variáveis que fariam o CLI usar API key em vez do login da assinatura. */
 const AUTH_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
@@ -207,6 +247,7 @@ export class ClaudeProvider implements AgentProvider {
         cwd: s.cwd,
         gitBranch: s.gitBranch,
         updatedAt: s.lastModified,
+        active: Date.now() - s.lastModified < ACTIVE_WINDOW_MS,
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
@@ -220,6 +261,22 @@ export class ClaudeProvider implements AgentProvider {
       for (const ev of normalizeMessage(m)) out.push({ ...ev, id: `h${i++}`, ts: 0 });
     }
     return out;
+  }
+
+  async followTranscript(
+    account: AccountConfig,
+    nativeId: string,
+    onEvents: (events: Omit<ChatEvent, "id" | "ts">[]) => void,
+  ): Promise<TranscriptFollow> {
+    const file = findTranscriptFile(claudeProfileDir(account), nativeId);
+    if (!file) throw new Error("Não achei o arquivo desta sessão no PC");
+    const tail = new JsonlTail(file, (lines) => {
+      const evs = normalizeTranscriptLines(lines);
+      if (evs.length) onEvents(evs);
+    });
+    const initial = normalizeTranscriptLines(tail.readExisting());
+    tail.start();
+    return { initial, stop: () => tail.stop() };
   }
 
   start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun {

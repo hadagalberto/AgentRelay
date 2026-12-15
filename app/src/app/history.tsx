@@ -109,7 +109,10 @@ export default function History() {
                     {acc?.name ?? item.accountId}
                     {hosts.length > 1 ? ` · ${item.hostName}` : ""}
                   </Text>
-                  <Text style={styles.account}>{timeAgo(item.updatedAt)}</Text>
+                  <View style={styles.right}>
+                    {item.active && <Text style={styles.live}>● ao vivo</Text>}
+                    <Text style={styles.account}>{timeAgo(item.updatedAt)}</Text>
+                  </View>
                 </View>
                 <Text style={styles.title} numberOfLines={2}>
                   {item.title}
@@ -146,4 +149,6 @@ const styles = StyleSheet.create({
   account: { color: colors.muted, fontSize: 12, fontWeight: "600" },
   title: { color: colors.text, fontSize: 15, fontWeight: "600" },
   meta: { color: colors.muted, fontSize: 12 },
+  right: { flexDirection: "row", gap: 8 },
+  live: { color: colors.ok, fontSize: 12, fontWeight: "700" },
 });
