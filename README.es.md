@@ -1,0 +1,221 @@
+<div align="center">
+
+# AgentRelay
+
+**Controla desde el móvil los agentes de programación que se ejecutan en tu ordenador, en varias cuentas a la vez.**
+
+[![CI](https://github.com/hadagalberto/AgentRelay/actions/workflows/ci.yml/badge.svg)](https://github.com/hadagalberto/AgentRelay/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hadagalberto/AgentRelay?include_prereleases&sort=semver)](https://github.com/hadagalberto/AgentRelay/releases)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+![Plataformas](https://img.shields.io/badge/app-Android%20%7C%20iOS%20(pronto)-3ddc84)
+![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
+
+[English](README.md) · [Português (Brasil)](README.pt-BR.md) · **Español**
+
+</div>
+
+---
+
+AgentRelay reúne en una sola app todas las sesiones de agentes que ejecutas en tus máquinas. Dos (o diez) cuentas de Claude Code, en uno o varios ordenadores, en una única lista: conversa con ellas, aprueba herramientas, responde a las preguntas del agente, cambia el modo de permisos y retoma sesiones anteriores estés donde estés.
+
+Las apps oficiales solo ven una cuenta a la vez. AgentRelay está pensado para quienes mantienen varias suscripciones en paralelo y, desde el principio, para admitir también otros CLI de agentes.
+
+## Contenido
+
+- [Funciones](#funciones)
+- [Cómo funciona](#cómo-funciona)
+- [Inicio rápido](#inicio-rápido)
+- [Comandos del CLI](#comandos-del-cli)
+- [Configuración](#configuración)
+- [Acceso remoto con Tailscale](#acceso-remoto-con-tailscale)
+- [Seguridad](#seguridad)
+- [Agentes compatibles y hoja de ruta](#agentes-compatibles-y-hoja-de-ruta)
+- [Desarrollo](#desarrollo)
+- [Cómo contribuir](#cómo-contribuir)
+- [Licencia](#licencia)
+
+## Funciones
+
+- **Varias cuentas, una lista.** Cada cuenta se ejecuta en un perfil aislado y las sesiones de todas aparecen juntas, cada una con su color.
+- **Varios ordenadores.** Empareja tantas máquinas como quieras; la app mantiene una conexión con cada una.
+- **Chat completo.** Envía prompts, sigue las herramientas y sus resultados en tiempo real e interrumpe al agente.
+- **Aprobaciones en el móvil.** Cuando el agente quiere ejecutar un comando o editar un archivo, permites, deniegas o "permites siempre" desde una tarjeta. Las preguntas de opción múltiple y la aprobación de planes también funcionan.
+- **Modos de permisos y modelos.** Alterna entre `default`, `acceptEdits`, `plan`, `auto` y `bypassPermissions`, y cambia de modelo a mitad de sesión.
+- **Historial y reanudación.** Consulta las sesiones que ya están en disco para cada cuenta, incluidas las abiertas en la terminal o en una app de escritorio, lee la transcripción y continúalas desde el móvil.
+- **Tu entorno, intacto.** `CLAUDE.md`, ajustes, servidores MCP y skills se cargan igual que en la terminal.
+- **Instalación con un comando.** `npm install -g agentrelay` y un asistente que encuentra tus cuentas y muestra un código QR para emparejar la app.
+- **Sin servidor intermediario.** El móvil habla directamente con tu ordenador, con autenticación por token e integración con Tailscale (cifrado con WireGuard, y HTTPS opcional mediante `tailscale serve`).
+
+## Cómo funciona
+
+```
+┌────────────── Ordenador ───────────────────┐            ┌──── Móvil ─────┐
+│  agentrelay (bridge Node.js)               │            │  AgentRelay    │
+│   ├─ cuenta "personal" → Claude Agent SDK  │  WebSocket │  • una lista   │
+│   ├─ cuenta "trabajo"  → Claude Agent SDK  ├────────────┤  • chat        │
+│   └─ otros providers (Codex, opencode…)    │ Tailscale  │  • aprobaciones│
+│      cada cuenta = su carpeta de perfil    │  o LAN     │  • historial   │
+└────────────────────────────────────────────┘            └────────────────┘
+```
+
+- El **bridge** es un pequeño servidor Node.js que se ejecuta en tu ordenador. Abre las sesiones mediante el [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) oficial, que ejecuta el propio Claude Code. Cada cuenta usa su carpeta de perfil (`CLAUDE_CONFIG_DIR`) con la sesión iniciada en tu suscripción Pro o Max. No se usan API privadas.
+- La **app** (React Native + Expo) se conecta a uno o varios bridges mediante un WebSocket autenticado y reúne todas las sesiones en una sola vista.
+- El protocolo entre ambos solo conoce eventos normalizados (mensajes, herramientas, solicitudes de permiso). Eso permite añadir nuevos CLI sin cambiar la app.
+
+> Reanudar una sesión que sigue abierta en una terminal crea una continuación separada; ambas no se sincronizan. Para tomar el control de una sesión interactiva que ya se está ejecutando en la terminal, usa el [Remote Control](https://code.claude.com/docs/en/remote-control) oficial.
+
+## Inicio rápido
+
+### 1. En el ordenador
+
+Requisitos: **Node.js 20+** y [Claude Code](https://code.claude.com/docs/en/setup) instalado.
+
+```bash
+npm install -g agentrelay
+agentrelay
+```
+
+En la primera ejecución, un asistente:
+
+1. encuentra las cuentas de Claude Code que ya existen en la máquina (`~/.claude`, `~/.claude-*`, `CLAUDE_CONFIG_DIR`);
+2. inicia sesión en las cuentas que lo necesiten;
+3. detecta Tailscale y ofrece HTTPS;
+4. pregunta por tus carpetas de proyecto favoritas;
+5. inicia el servidor y muestra un **código QR**.
+
+> Mientras el paquete no esté en npm, instálalo desde el `.tgz` de la [última release](https://github.com/hadagalberto/AgentRelay/releases):
+> `npm install -g https://github.com/hadagalberto/AgentRelay/releases/download/vX.Y.Z/agentrelay-X.Y.Z.tgz`
+
+### 2. En el móvil
+
+Descarga el APK de la [última release](https://github.com/hadagalberto/AgentRelay/releases), instálalo, toca **Parear um PC** ("Emparejar un PC") y escanea el código QR. Por ahora la interfaz de la app está en portugués; el español y el inglés están en la hoja de ruta, igual que la versión para iOS.
+
+## Comandos del CLI
+
+| Comando | Qué hace |
+| --- | --- |
+| `agentrelay` | Configura la primera vez y después inicia el servidor |
+| `agentrelay setup` | Asistente: cuentas, inicio de sesión, Tailscale y carpetas |
+| `agentrelay start [--port N] [--host H]` | Inicia el servidor y muestra el código QR |
+| `agentrelay pair [--rotate]` | Vuelve a mostrar el código QR (`--rotate` genera un token nuevo) |
+| `agentrelay accounts` | Lista las cuentas y el estado de su sesión |
+| `agentrelay account add [nombre] [--dir carpeta] [--default]` | Añade una cuenta (`--default` usa `~/.claude`) |
+| `agentrelay account remove <id>` | Quita la cuenta de AgentRelay (conserva el perfil de Claude) |
+| `agentrelay login <id>` | Inicia sesión en una cuenta (abre el navegador) |
+| `agentrelay project add <carpeta>` / `remove <carpeta>` | Gestiona los accesos directos a carpetas de la app |
+| `agentrelay --config <archivo>` | Usa otro archivo de configuración |
+| `agentrelay --version` / `--help` | Versión y ayuda |
+
+Las cuentas nuevas se guardan en `~/.claude-<id>`. Si ya usas una segunda cuenta con `CLAUDE_CONFIG_DIR`, el asistente la encuentra, o puedes indicarla con `agentrelay account add "Trabajo" --dir <carpeta>`.
+
+## Configuración
+
+Está en `~/.agentrelay/config.json` (cámbiala con `--config` o con la variable `AGENTRELAY_CONFIG`). El CLI la gestiona por ti, pero es un JSON sencillo; consulta [`bridge/config.example.json`](bridge/config.example.json).
+
+| Campo | Qué hace |
+| --- | --- |
+| `accounts[].profileDir` | Carpeta del perfil de la cuenta (`CLAUDE_CONFIG_DIR`). Vacío = `~/.claude` |
+| `accounts[].color` | Color de la cuenta en la app |
+| `accounts[].defaultModel` | Modelo por defecto de las sesiones nuevas |
+| `accounts[].useApiKey` | `true` conserva la `ANTHROPIC_API_KEY` del entorno (facturación por API). Por defecto se elimina para usar la suscripción |
+| `projects` | Carpetas favoritas que se ofrecen al crear una sesión |
+| `defaultPermissionMode` | `default`, `acceptEdits`, `plan`, `auto` o `bypassPermissions` |
+| `tailscale.enabled` | `"auto"` (lo usa si está en ejecución), `true` o `false` |
+| `tailscale.serve` | `true` publica AgentRelay con HTTPS en tu tailnet mediante `tailscale serve` |
+| `host` / `port` | Dónde escucha el servidor. Por defecto `0.0.0.0:8787` |
+
+> **¿Vienes de la v0.1?** Leía `bridge/config.json`. Mueve ese archivo a `~/.agentrelay/config.json` (o ejecuta con `--config bridge/config.json`) antes del primer `agentrelay`; si no, el asistente crea una configuración nueva con otro token. En macOS/Linux, ejecuta también `chmod 600` sobre el archivo que realmente usas (`~/.agentrelay/config.json` o `bridge/config.json`), porque un token existente se reutiliza sin reescribir el archivo.
+
+### Mantenerlo en ejecución
+
+En Windows, macOS o Linux puedes mantener el bridge activo con [pm2](https://pm2.keymetrics.io/) (`pm2 start agentrelay -- start`) o, en Windows, con NSSM.
+
+## Acceso remoto con Tailscale
+
+[Tailscale](https://tailscale.com) es la forma recomendada de llegar a tu ordenador desde cualquier lugar sin abrir puertos.
+
+1. Instala Tailscale en el ordenador y en el móvil, con la misma cuenta.
+2. Ejecuta `agentrelay`. Detecta Tailscale y pone `ws://tu-pc.tu-tailnet.ts.net:8787` en el código QR.
+3. Opcional, para HTTPS (`wss://`): activa HTTPS en tu tailnet en [login.tailscale.com/admin/dns](https://login.tailscale.com/admin/dns) y responde "sí" en el asistente (o usa `"tailscale": { "serve": true }`). Así puedes usar `"host": "127.0.0.1"` y el servidor solo será accesible desde la tailnet.
+
+Sin Tailscale, la app funciona en la misma red Wi-Fi con la IP local del ordenador.
+
+## Seguridad
+
+- El token de `config.json` da control total de tus sesiones, y las sesiones pueden ejecutar comandos en tu ordenador. Mantén `~/.agentrelay/config.json` en privado. En macOS/Linux se escribe con permisos `0600`; en Windows el acceso sigue la ACL de la carpeta, que por defecto es tu perfil de usuario; comprueba que ningún otro usuario tenga acceso a `%USERPROFILE%\.agentrelay` (Propiedades > Seguridad).
+- En la red local sin Tailscale, la app se conecta por `ws://` simple: el token y el tráfico de la sesión **no van cifrados**. Úsalo solo en redes de confianza. Tailscale cifra sus propias rutas, pero el código QR también incluye la dirección de la LAN y la app recurre a ella cuando la tailnet no responde, enviando el token en la URL. Para permitir solo la ruta HTTPS de `tailscale serve`, define `"host": "127.0.0.1"` (y quita cualquier `--host` de cómo inicias el bridge, porque sobrescribe el archivo) y la ruta directa por la LAN queda cerrada; después reinicia el bridge y vuelve a emparejar cada móvil con el nuevo código QR, porque los móviles conservan las URLs guardadas antes (con `"host": "127.0.0.1"` el nuevo código QR ya no incluye direcciones de la LAN, y el nuevo emparejamiento sustituye las guardadas).
+- Prefiere Tailscale a exponer el puerto en internet. Para revocar el acceso, sin otro comando de `agentrelay` escribiendo la configuración al mismo tiempo, ejecuta `agentrelay pair --rotate` (apuntando al mismo archivo de configuración del servidor, con `--config` o `AGENTRELAY_CONFIG`), reinicia `agentrelay` (la instancia en ejecución acepta el token antiguo hasta entonces) y vuelve a emparejar con el código QR que muestre el `agentrelay` reiniciado. Un token nuevo crea otra entrada en la app, así que elimina la entrada antigua del PC en cada móvil.
+- El modo `bypassPermissions` permite que el agente actúe sin pedir aprobación. Úsalo solo en carpetas donde eso sea aceptable.
+- Informa de vulnerabilidades en privado mediante los [security advisories de GitHub](https://github.com/hadagalberto/AgentRelay/security/advisories/new), no en issues públicas.
+
+## Agentes compatibles y hoja de ruta
+
+| Agente | Estado |
+| --- | --- |
+| Claude Code (mediante Claude Agent SDK) | ✅ Compatible |
+| OpenAI Codex | 🗺️ Previsto (`codex app-server` o `@openai/codex-sdk`, un `CODEX_HOME` por cuenta) |
+| opencode | 🗺️ Previsto (API HTTP + SSE de `opencode serve`) |
+| Antigravity | 🗺️ Previsto |
+
+También en la hoja de ruta:
+
+- [ ] Notificaciones push con la app cerrada
+- [ ] Versión para iOS
+- [ ] Interfaz de la app en inglés y español
+- [ ] Adjuntar imágenes y archivos desde el móvil
+- [ ] Vista de diffs de las ediciones
+- [ ] Atajos para slash commands y skills
+
+### Añadir un provider
+
+Cada CLI de agente es un *provider* que implementa la interfaz `AgentProvider` de [`bridge/src/types.ts`](bridge/src/types.ts):
+
+```ts
+interface AgentProvider {
+  kind: string;                                         // "codex", "opencode"…
+  listHistory(account, limit): Promise<HistoryItem[]>;
+  loadTranscript(account, nativeId): Promise<ChatEvent[]>;
+  start(account, params, sink): LiveRun;                // emite eventos normalizados al sink
+}
+```
+
+La app solo entiende los eventos normalizados (`ChatEvent`, `PermissionRequest`), así que un provider nuevo aparece en la app sin cambiarla. Regístralo en `startServer` ([`bridge/src/server.ts`](bridge/src/server.ts)) y usa `"provider": "<kind>"` en la cuenta.
+
+## Desarrollo
+
+```bash
+# Bridge / CLI (desde la raíz del repositorio)
+cd bridge && npm install
+npm run dev -- setup        # igual que `agentrelay setup`, ejecutando el código fuente
+
+# App (en otra terminal, desde la raíz)
+cd app && npm install
+npx expo start              # ábrela en Expo Go (Android o iPhone)
+```
+
+Estructura:
+
+```
+bridge/             CLI `agentrelay`: servidor Node.js/TypeScript (Agent SDK + WebSocket + Tailscale)
+app/                app Expo / React Native (Android; iOS más adelante)
+.github/workflows/  CI (typecheck, lint) y build/release del APK y del CLI
+docs/               guías (releases)
+```
+
+Los builds y las releases se ejecutan en GitHub Actions; consulta [docs/releases.md](docs/releases.md).
+
+## Cómo contribuir
+
+Las issues y los pull requests son bienvenidos. Antes de abrir un PR:
+
+1. Ejecuta `npm run typecheck` en `bridge/` y `npm run typecheck && npm run lint` en `app/`.
+2. Mantén los cambios acotados y explica cómo los probaste.
+3. Los PR pasan por la revisión automática de CodeRabbit, además de la del mantenedor.
+
+Los providers nuevos (Codex, opencode, Antigravity…) son especialmente bienvenidos.
+
+## Licencia
+
+[MIT](LICENSE) © hadagalberto
+
+AgentRelay es un proyecto independiente, sin vínculo ni respaldo de Anthropic, OpenAI ni otros proveedores de agentes. Los nombres de productos son marcas de sus respectivos propietarios.
