@@ -45,8 +45,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name }}-${{ github.ref }}
-  # Só PRs cancelam o run anterior; uma publicação nunca é interrompida no meio.
+  # PRs: um grupo por PR, e o run novo cancela o anterior. Demais eventos: um grupo por commit,
+  # para nenhum run de publicação ser cancelado nem substituído na fila por outro push.
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -74,9 +75,10 @@ jobs:
           on_npm() { [ -n "$(npm view "@hadagalberto.junior/agentrelay@$1" version 2>/dev/null)" ]; }
 
           MODE=dev; TAG=""; CREATE_TAG=false
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          # Execução manual nunca usa os ramos de tag: "nenhum" vira dev e cli/completo exigem a main.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$GITHUB_REF" == refs/tags/v* ]]; then
             MODE=full; VERSION="${GITHUB_REF_NAME#v}"; TAG="$GITHUB_REF_NAME"
-          elif [[ "$GITHUB_REF" == refs/tags/cli-v* ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$GITHUB_REF" == refs/tags/cli-v* ]]; then
             MODE=cli; VERSION="${GITHUB_REF_NAME#cli-v}"; TAG="$GITHUB_REF_NAME"
           elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
             # Push na main: release automático quando a versão muda.
@@ -108,8 +110,13 @@ jobs:
             fi
             if tag_exists "$TAG"; then
               if [[ "$MODE" == full ]]; then
-                echo "::error::A tag $TAG já existe. Suba a versão em app/app.json antes de publicar de novo."
-                exit 1
+                # Refazer um release só vale no mesmo commit da tag (ex.: um run que falhou no meio).
+                TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/$TAG" --jq .sha)"
+                if [[ "$TAG_SHA" != "$GITHUB_SHA" ]]; then
+                  echo "::error::A tag $TAG já existe em outro commit ($TAG_SHA). Suba a versão em app/app.json para publicar de novo."
+                  exit 1
+                fi
+                echo "A tag $TAG já aponta para este commit; o release será refeito/completado."
               fi
               CREATE_TAG=false
             fi
@@ -278,6 +285,7 @@ jobs:
             fi
             if [ -z "$NPM_TOKEN" ]; then
               echo "::notice::O pacote @hadagalberto.junior/agentrelay ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
+              echo "skipped=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
@@ -297,7 +305,8 @@ jobs:
           [[ "$VERSION" == *-* ]] && TAG=next
           npm publish "$TGZ" --access public --provenance --tag "$TAG"
       - name: Criar a tag do CLI
-        if: needs.version.outputs.create_tag == 'true'
+        # Só cria a tag se a versão está de fato no npm (publicada agora ou antes).
+        if: needs.version.outputs.create_tag == 'true' && steps.npm.outputs.skipped != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -310,8 +319,8 @@ jobs:
           fi
 
   release:
-    # Só publica em push de tag v*; execução manual (mesmo escolhendo uma tag) apenas gera os artefatos.
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.android.result == 'success' && needs.cli.result == 'success' }}
+    # Só em release completo (tag v*, mudança de versão na main ou manual "completo").
+    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.cli.result == 'success' }}
     needs: [version, android, cli, npm]
     runs-on: ubuntu-latest
     permissions:

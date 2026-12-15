@@ -19,7 +19,7 @@ O jeito mais simples é não criar tag nenhuma: suba a versão num PR e faça o 
 
 - **Release completo (APK + CLI):** mude `expo.version` em `app/app.json` (e, por consistência, `version` em `app/package.json` e `bridge/package.json`). No merge, o workflow cria a tag `v<versão>` e o Release.
 - **Só o CLI:** mude `version` em `bridge/package.json`. No merge, o workflow publica no npm e cria a tag `cli-v<versão>`.
-- **Republicar a versão atual sem mudar nada:** Actions > Build e release > Run workflow na `main`, com release `completo` ou `cli`.
+- **Publicar a versão atual sem mudar nada:** Actions > Build e release > Run workflow na `main`, com release `completo` ou `cli`. O `completo` só aceita uma tag `v<versão>` que já exista se ela apontar para o commit atual da `main` (serve para completar um release que falhou no meio); em outro commit, suba a versão.
 
 Ainda dá para criar a tag à mão, se preferir:
 
