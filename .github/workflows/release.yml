@@ -186,18 +186,18 @@ jobs:
           # (por exemplo, na primeira publicação, antes de o pacote existir no npm).
           if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
           TGZ="$(ls dist/agentrelay-*.tgz)"
-          if ! npm view agentrelay name >/dev/null 2>&1 && [ -z "$NPM_TOKEN" ]; then
-            echo "::notice::O pacote agentrelay ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
+          if ! npm view @agentrelay/cli name >/dev/null 2>&1 && [ -z "$NPM_TOKEN" ]; then
+            echo "::notice::O pacote @agentrelay/cli ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
             exit 0
           fi
-          PUBLISHED="$(npm view "agentrelay@${VERSION}" dist.integrity 2>/dev/null || true)"
+          PUBLISHED="$(npm view "@agentrelay/cli@${VERSION}" dist.integrity 2>/dev/null || true)"
           if [ -n "$PUBLISHED" ]; then
             LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
             if [ "$PUBLISHED" != "$LOCAL" ]; then
-              echo "::error::agentrelay@${VERSION} já está no npm com outro conteúdo ($PUBLISHED != $LOCAL). Publique uma versão nova."
+              echo "::error::@agentrelay/cli@${VERSION} já está no npm com outro conteúdo ($PUBLISHED != $LOCAL). Publique uma versão nova."
               exit 1
             fi
-            echo "::notice::agentrelay@${VERSION} já está no npm com o mesmo tarball; pulando."
+            echo "::notice::@agentrelay/cli@${VERSION} já está no npm com o mesmo tarball; pulando."
             exit 0
           fi
           TAG=latest

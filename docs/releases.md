@@ -17,21 +17,27 @@ git push origin v0.1.0
 
 A versão vem da tag (aplicada no app e no CLI pelo `scripts/set-version.mjs`). Tags com hífen (ex.: `v0.2.0-beta.1`) viram *pre-release* e vão para a tag `next` do npm. O `versionCode` do Android é o número do run, então sempre cresce.
 
-## Publicar o CLI no npm (para `npm install -g agentrelay`)
+## Publicar o CLI no npm (para `npm install -g @agentrelay/cli`)
+
+O pacote se chama `@agentrelay/cli` (o npm recusou `agentrelay` por ser parecido com `agent-relay`). O comando instalado continua sendo `agentrelay`. Ele fica na org gratuita `agentrelay` do npm.
 
 O workflow publica com **Trusted Publishing** (OIDC): o GitHub Actions prova ao npm que o pacote veio deste repositório, sem token guardado em secret, e o npm gera a *provenance* automaticamente.
 
 O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por isso a primeira versão sai à mão, uma vez:
 
-1. Publique a tag (veja acima) e espere o Release sair. O passo do npm só avisa que o pacote ainda não existe; o Release com o APK sai normalmente.
-2. No seu PC, baixe o `.tgz` do Release e publique:
+1. Crie a org gratuita `agentrelay` em [npmjs.com/org/create](https://www.npmjs.com/org/create) (plano público).
+2. No seu PC, publique uma versão inicial direto do código:
 
    ```bash
+   git clone https://github.com/hadagalberto/AgentRelay.git
+   cd AgentRelay/bridge
+   npm ci
+   npm version 0.0.1 --no-git-tag-version
    npm login
-   npm publish agentrelay-0.1.0.tgz --access public
+   npm publish --access public
    ```
 
-3. Em [npmjs.com](https://www.npmjs.com/package/agentrelay), abra **Settings** do pacote e, em **Trusted Publisher**, escolha **GitHub Actions** e preencha:
+3. Em [npmjs.com](https://www.npmjs.com/package/@agentrelay/cli), abra **Settings** do pacote e, em **Trusted Publisher**, escolha **GitHub Actions** e preencha:
 
    | Campo | Valor |
    | - | - |
@@ -40,7 +46,7 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
    | Workflow filename | `release.yml` |
    | Environment name | (vazio) |
 
-   Deixe a publicação (`npm publish`) permitida. Pelo terminal, o equivalente é `npm trust github agentrelay --file release.yml --repo hadagalberto/AgentRelay --allow-publish`.
+   Deixe a publicação (`npm publish`) permitida. Pelo terminal, o equivalente é `npm trust github @agentrelay/cli --file release.yml --repo hadagalberto/AgentRelay --allow-publish`.
 
 4. Opcional, mas recomendado: na mesma página, em **Publishing access**, marque *Require two-factor authentication and disallow tokens*. O Trusted Publishing continua funcionando.
 
@@ -48,7 +54,7 @@ Da próxima tag em diante a publicação é automática. Se nenhuma tag publicar
 
 Alternativa: se existir o secret `NPM_TOKEN`, o workflow usa esse token (serve para a primeira publicação sem passar pelo PC). Apague-o depois de cadastrar o Trusted Publisher.
 
-Enquanto o pacote não está no npm, o CLI instala pelo link do Release: `npm install -g https://github.com/hadagalberto/AgentRelay/releases/download/v0.1.0/agentrelay-0.1.0.tgz`.
+Enquanto o pacote não está no npm, o CLI instala pelo link do Release: `npm install -g https://github.com/hadagalberto/AgentRelay/releases/download/v0.1.0/agentrelay-cli-0.1.0.tgz`.
 
 ## Chave de assinatura do APK (recomendado)
 
