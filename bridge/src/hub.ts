@@ -115,6 +115,17 @@ export class Hub extends EventEmitter {
     return p;
   }
 
+  /** Pastas de perfil Claude distintas, na ordem do config. */
+  private claudeDirs(): string[] {
+    const dirs: string[] = [];
+    for (const a of this.cfg.accounts) {
+      if (a.provider !== "claude" || !this.providers.has(a.provider)) continue;
+      const d = claudeProfileDir(a);
+      if (!dirs.some((x) => sameProfileDir(x, d))) dirs.push(d);
+    }
+    return dirs;
+  }
+
   async history(accountId: string | undefined, limit: number): Promise<HistoryItem[]> {
     if (accountId) this.account(accountId); // erro claro para conta inexistente
     const usable = this.cfg.accounts.filter((a) => this.providers.has(a.provider));
@@ -123,11 +134,7 @@ export class Hub extends EventEmitter {
 
     // Claude: lê cada pasta de perfil uma vez e decide a conta de cada sessão, porque
     // Desktop e CLI de contas diferentes podem gravar na mesma pasta.
-    const dirs: string[] = [];
-    for (const a of claude) {
-      const d = claudeProfileDir(a);
-      if (!dirs.some((x) => sameProfileDir(x, d))) dirs.push(d);
-    }
+    const dirs = this.claudeDirs();
     const fromClaude = await Promise.all(
       dirs.map(async (dir) => {
         const rep = claude.find((a) => sameProfileDir(claudeProfileDir(a), dir))!;
@@ -174,16 +181,17 @@ export class Hub extends EventEmitter {
     if (a.provider !== "claude") return a;
     const own = claudeProfileDir(a);
     let best: { dir: string; mtime: number } | undefined;
-    for (const dir of [own, ...this.cfg.accounts.filter((x) => x.provider === "claude").map(claudeProfileDir)]) {
+    // Mesmas regras do histórico: pastas na ordem do config, milissegundos inteiros (como o
+    // lastModified do SDK) e, no empate, fica a primeira pasta.
+    for (const dir of this.claudeDirs()) {
       const file = findTranscriptFile(dir, nativeId);
       if (!file) continue;
       let mtime = 0;
       try {
-        mtime = statSync(file).mtimeMs;
+        mtime = Math.floor(statSync(file).mtimeMs);
       } catch {
         continue;
       }
-      // Empate: fica a pasta da própria conta (a primeira da lista).
       if (!best || mtime > best.mtime) best = { dir, mtime };
     }
     return best && !sameProfileDir(best.dir, own) ? { ...a, profileDir: best.dir } : a;
