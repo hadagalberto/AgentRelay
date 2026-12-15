@@ -2,7 +2,7 @@ import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useShallow } from "zustand/react/shallow";
-import { Chip, Empty } from "@/components/ui";
+import { Avatar, Chip, Empty, PulseDot } from "@/components/ui";
 import type { HistoryItem } from "@/lib/protocol";
 import { conn, useStore } from "@/lib/store";
 import { colors, shortPath, timeAgo } from "@/lib/theme";
@@ -84,11 +84,17 @@ export default function History() {
         keyExtractor={(r) => `${r.hostId}:${r.accountId}:${r.nativeId}`}
         contentContainerStyle={{ padding: 12 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={colors.muted} />}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const acc = accountOf(item);
           return (
             <Pressable
-              style={styles.row}
+              style={({ pressed }) => [
+                styles.row,
+                index === 0 && styles.rowTop,
+                index === visible.length - 1 && styles.rowBottom,
+                index > 0 && styles.sep,
+                pressed && { backgroundColor: colors.cardAlt },
+              ]}
               onPress={() =>
                 router.push({
                   pathname: "/transcript",
@@ -102,30 +108,31 @@ export default function History() {
                 })
               }
             >
-              <View style={[styles.bar, { backgroundColor: acc?.color ?? colors.accent }]} />
+              <Avatar name={acc?.name ?? item.accountId} color={acc?.color} size={32} />
               <View style={{ flex: 1, gap: 3 }}>
                 <View style={styles.top}>
-                  <Text style={styles.account}>
-                    {acc?.name ?? item.accountId}
-                    {hosts.length > 1 ? ` · ${item.hostName}` : ""}
+                  <Text style={styles.title} numberOfLines={2}>
+                    {item.title}
                   </Text>
-                  <View style={styles.right}>
-                    {item.active && <Text style={styles.live}>● ao vivo</Text>}
-                    <Text style={styles.account}>{timeAgo(item.updatedAt)}</Text>
-                  </View>
+                  {item.active ? (
+                    <View style={styles.liveTag}>
+                      <PulseDot color={colors.ok} size={6} />
+                      <Text style={styles.live}>ao vivo</Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.time}>{timeAgo(item.updatedAt)}</Text>
+                  )}
                 </View>
-                <Text style={styles.title} numberOfLines={2}>
-                  {item.title}
-                </Text>
                 <Text style={styles.meta} numberOfLines={1}>
-                  {item.cwd ? shortPath(item.cwd) : "?"}
+                  {acc?.name ?? item.accountId}
+                  {hosts.length > 1 ? ` · ${item.hostName}` : ""} · {item.cwd ? shortPath(item.cwd) : "?"}
                   {item.gitBranch ? ` · ⎇ ${item.gitBranch}` : ""}
                 </Text>
               </View>
             </Pressable>
           );
         }}
-        ListEmptyComponent={!loaded ? <ActivityIndicator color={colors.muted} style={{ marginTop: 32 }} /> : <Empty title="Nenhuma sessão encontrada no histórico." />}
+        ListEmptyComponent={!loaded ? <ActivityIndicator color={colors.muted} style={{ marginTop: 32 }} /> : <Empty icon="◷" title="Nada no histórico" hint="As sessões que você abrir no terminal, no Claude Desktop ou pelo app aparecem aqui." />}
       />
     </View>
   );
@@ -138,17 +145,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 12,
     backgroundColor: colors.card,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 8,
-    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     borderColor: colors.border,
   },
-  bar: { width: 4, borderRadius: 2 },
-  top: { flexDirection: "row", justifyContent: "space-between" },
-  account: { color: colors.muted, fontSize: 12, fontWeight: "600" },
-  title: { color: colors.text, fontSize: 15, fontWeight: "600" },
-  meta: { color: colors.muted, fontSize: 12 },
-  right: { flexDirection: "row", gap: 8 },
+  rowTop: { borderTopWidth: 1, borderTopLeftRadius: 14, borderTopRightRadius: 14 },
+  rowBottom: { borderBottomWidth: 1, borderBottomLeftRadius: 14, borderBottomRightRadius: 14 },
+  sep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  top: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 },
+  title: { color: colors.text, fontSize: 15, fontWeight: "600", flex: 1 },
+  time: { color: colors.muted, fontSize: 12 },
+  meta: { color: colors.muted, fontSize: 12.5 },
+  liveTag: { flexDirection: "row", alignItems: "center", gap: 5 },
   live: { color: colors.ok, fontSize: 12, fontWeight: "700" },
 });

@@ -56,7 +56,7 @@ export default function RootLayout() {
         <Stack.Screen name="hosts" options={{ title: "PCs conectados" }} />
         <Stack.Screen name="pair" options={{ title: "Parear PC", presentation: "modal" }} />
         <Stack.Screen name="session/[hostId]/[sessionId]" options={{ title: "" }} />
-        <Stack.Screen name="transcript" options={{ title: "Sessão antiga" }} />
+        <Stack.Screen name="transcript" options={{ title: "Sessão do PC" }} />
       </Stack>
     </>
   );

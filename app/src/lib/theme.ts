@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import type { SessionStatus } from "./protocol";
 
 export const colors = {
@@ -8,12 +9,23 @@ export const colors = {
   text: "#E8EAF0",
   muted: "#8B93A5",
   accent: "#D97757",
+  accentSoft: "#F0A68A",
   ok: "#3FB97F",
   warn: "#E5B341",
   danger: "#E5534B",
   info: "#5B9BF0",
   userBubble: "#2B3445",
+  codeBg: "#0B0D11",
+  added: "#3FB97F",
+  removed: "#E5534B",
 };
+
+export const mono = Platform.select({ ios: "Menlo", default: "monospace" });
+
+/** Cor com transparência: `alpha(colors.ok, 0.15)`. Só para cores #RRGGBB. */
+export function alpha(hex: string, a: number) {
+  return hex + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0");
+}
 
 export const statusInfo: Record<SessionStatus, { label: string; color: string }> = {
   starting: { label: "Iniciando", color: colors.info },

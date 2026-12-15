@@ -94,7 +94,7 @@ export default function NewSession() {
           style={[styles.input, { flex: 1 }]}
           value={cwd}
           onChangeText={setCwd}
-          placeholder="Caminho no PC, ex.: E:\\repos\\meu-projeto"
+          placeholder={"Caminho no PC, ex.: E:\\repos\\meu-projeto"}
           placeholderTextColor={colors.muted}
           autoCapitalize="none"
           autoCorrect={false}

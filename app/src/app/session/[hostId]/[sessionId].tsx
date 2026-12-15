@@ -1,26 +1,30 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import * as Haptics from "expo-haptics";
 import {
   Alert,
-  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { EventItem } from "@/components/EventItem";
 import { PermissionCard, type Decision } from "@/components/PermissionCard";
-import { Dot } from "@/components/ui";
+import { Timeline } from "@/components/Timeline";
+import { PulseDot } from "@/components/ui";
 import { PERMISSION_MODES, type ChatEvent, type PermissionMode } from "@/lib/protocol";
 import { conn, sessionKey, useStore } from "@/lib/store";
-import { colors, providerLabel, shortPath, statusInfo } from "@/lib/theme";
+import { alpha, colors, providerLabel, shortPath, statusInfo } from "@/lib/theme";
 
 const EMPTY: ChatEvent[] = [];
+
+/** Respostas rápidas quando o agente terminou o turno. */
+const QUICK_REPLIES = ["Pode continuar", "Rode os testes", "Faça o commit", "Resuma o que mudou"];
 
 export default function SessionScreen() {
   const { hostId, sessionId } = useLocalSearchParams<{ hostId: string; sessionId: string }>();
@@ -49,13 +53,6 @@ export default function SessionScreen() {
     }, [key, setFocused]),
   );
 
-  // Junta cada tool_use ao seu tool_result e inverte para a FlatList invertida.
-  const { items, results } = useMemo(() => {
-    const results = new Map<string, ChatEvent>();
-    for (const e of events) if (e.kind === "tool_result" && e.toolUseId) results.set(e.toolUseId, e);
-    return { items: events.filter((e) => e.kind !== "tool_result").reverse(), results };
-  }, [events]);
-
   if (!session) {
     return (
       <View style={styles.screen}>
@@ -69,13 +66,14 @@ export default function SessionScreen() {
   const ended = session.status === "closed" || session.status === "error";
   const mode = PERMISSION_MODES.find((m) => m.mode === (session.permissionMode ?? "default"));
 
-  const send = async () => {
-    const t = text.trim();
+  const send = async (override?: string) => {
+    const t = (override ?? text).trim();
     if (!t) return;
     setSending(true);
     try {
+      Haptics.selectionAsync().catch(() => undefined);
       await conn(hostId).call("send", { sessionId, text: t });
-      setText("");
+      if (override === undefined) setText("");
     } catch (e: any) {
       Alert.alert("Não enviado", String(e?.message ?? e));
     } finally {
@@ -134,56 +132,70 @@ export default function SessionScreen() {
           ),
         }}
       />
-      <View style={[styles.strip, { borderLeftColor: account?.color ?? colors.accent }]}>
-        <Dot color={st.color} />
-        <Text style={[styles.stripText, { color: st.color }]}>{st.label}</Text>
+      <View style={[styles.strip, { borderBottomColor: alpha(account?.color ?? colors.accent, 0.5) }]}>
+        <PulseDot color={st.color} active={session.status === "running" || session.status === "starting"} size={7} />
+        <Text style={[styles.stripText, { color: st.color, fontWeight: "700" }]}>{st.label}</Text>
         <Text style={styles.stripText}>· {providerLabel[session.provider] ?? session.provider}</Text>
         {session.model ? <Text style={styles.stripText}>· {session.model}</Text> : null}
-        {session.costUsd ? <Text style={styles.stripText}>· US$ {session.costUsd.toFixed(2)}</Text> : null}
+        {session.costUsd ? <Text style={[styles.stripText, { marginLeft: "auto" }]}>US$ {session.costUsd.toFixed(2)}</Text> : null}
       </View>
 
-      <FlatList
-        inverted
-        data={items}
-        keyExtractor={(e) => e.id}
-        renderItem={({ item }) => <EventItem ev={item} result={item.toolUseId ? results.get(item.toolUseId) : undefined} />}
-        contentContainerStyle={{ padding: 12 }}
-        ListHeaderComponent={
-          <View>
-            {session.pendingPermissions.map((p) => (
-              <PermissionCard key={p.requestId} req={p} onDecide={(d) => decide(p.requestId, d)} />
-            ))}
-          </View>
+      <Timeline
+        events={events}
+        working={session.status === "running" || session.status === "starting"}
+        header={
+          session.pendingPermissions.length ? (
+            <View>
+              {session.pendingPermissions.map((p) => (
+                <PermissionCard key={p.requestId} req={p} onDecide={(d) => decide(p.requestId, d)} />
+              ))}
+            </View>
+          ) : null
         }
       />
 
       <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-        <View style={styles.toolbar}>
-          <Pressable onPress={() => setModeOpen(true)} style={styles.modeBtn} disabled={ended}>
-            <Text style={styles.modeText}>Modo: {mode?.label ?? session.permissionMode}</Text>
-          </Pressable>
-          {busy ? (
-            <Pressable
-              onPress={() => conn(hostId).call("interrupt", { sessionId }).catch(() => undefined)}
-              style={[styles.modeBtn, { borderColor: colors.danger }]}
-            >
-              <Text style={[styles.modeText, { color: colors.danger }]}>■ Parar</Text>
-            </Pressable>
-          ) : null}
-        </View>
-        <View style={styles.inputRow}>
+        {session.status === "idle" && !text && online ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quick} keyboardShouldPersistTaps="handled">
+            {QUICK_REPLIES.map((q) => (
+              <Pressable key={q} onPress={() => send(q)} disabled={sending} style={styles.quickBtn}>
+                <Text style={styles.quickText}>{q}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+        <View style={styles.composer}>
           <TextInput
             style={styles.input}
             value={text}
             onChangeText={setText}
-            placeholder={ended ? "Sessão encerrada" : busy ? "Enviar mensagem (entra na fila)…" : "Responder…"}
+            placeholder={ended ? "Sessão encerrada" : !online ? "PC desconectado…" : busy ? "Mandar mensagem (entra na fila)…" : "Responder ao agente…"}
             placeholderTextColor={colors.muted}
             multiline
             editable={!ended && online}
           />
-          <Pressable onPress={send} disabled={!text.trim() || sending || ended} style={[styles.send, (!text.trim() || ended) && { opacity: 0.4 }]}>
-            <Text style={styles.sendText}>↑</Text>
-          </Pressable>
+          <View style={styles.composerBar}>
+            <Pressable onPress={() => setModeOpen(true)} style={styles.modeBtn} disabled={ended} hitSlop={4}>
+              <Text style={styles.modeText}>⛨ {mode?.label ?? session.permissionMode}</Text>
+            </Pressable>
+            {busy ? (
+              <Pressable
+                onPress={() => conn(hostId).call("interrupt", { sessionId }).catch(() => undefined)}
+                style={[styles.modeBtn, { borderColor: alpha(colors.danger, 0.5) }]}
+                hitSlop={4}
+              >
+                <Text style={[styles.modeText, { color: colors.danger }]}>■ Parar</Text>
+              </Pressable>
+            ) : null}
+            <View style={{ flex: 1 }} />
+            <Pressable
+              onPress={() => send()}
+              disabled={!text.trim() || sending || ended}
+              style={[styles.send, (!text.trim() || ended) && { backgroundColor: colors.cardAlt }]}
+            >
+              <Text style={[styles.sendText, (!text.trim() || ended) && { color: colors.muted }]}>↑</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
 
@@ -213,30 +225,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderLeftWidth: 4,
-    backgroundColor: colors.card,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    backgroundColor: colors.bg,
     flexWrap: "wrap",
   },
   stripText: { color: colors.muted, fontSize: 12 },
-  inputBar: { borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card, paddingHorizontal: 8, paddingTop: 6 },
-  toolbar: { flexDirection: "row", gap: 8, marginBottom: 6 },
-  modeBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4 },
+  inputBar: { backgroundColor: colors.bg, paddingHorizontal: 10, paddingTop: 6 },
+  quick: { gap: 8, paddingBottom: 8 },
+  quickBtn: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 7 },
+  quickText: { color: colors.text, fontSize: 13 },
+  composer: { backgroundColor: colors.card, borderRadius: 20, borderWidth: 1, borderColor: colors.border, padding: 8, gap: 6 },
+  composerBar: { flexDirection: "row", alignItems: "center", gap: 8 },
+  modeBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
   modeText: { color: colors.muted, fontSize: 12, fontWeight: "600" },
-  inputRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
-  input: {
-    flex: 1,
-    color: colors.text,
-    backgroundColor: colors.bg,
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    maxHeight: 140,
-    fontSize: 15,
-  },
-  send: { backgroundColor: colors.accent, width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
+  input: { color: colors.text, paddingHorizontal: 6, paddingTop: 4, paddingBottom: 4, maxHeight: 140, fontSize: 15, minHeight: 36 },
+  send: { backgroundColor: colors.accent, width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  sendText: { color: "#fff", fontSize: 18, fontWeight: "800" },
   backdrop: { flex: 1, backgroundColor: "#0008", justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.card, padding: 16, borderTopLeftRadius: 16, borderTopRightRadius: 16, gap: 4 },
   sheetTitle: { color: colors.text, fontWeight: "700", fontSize: 16, marginBottom: 8 },

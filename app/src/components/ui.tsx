@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
-import { colors } from "@/lib/theme";
+import { useEffect, useState, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { alpha, colors } from "@/lib/theme";
 
 export function Button({
   title,
@@ -72,10 +72,90 @@ export function Dot({ color, size = 8 }: { color: string; size?: number }) {
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }} />;
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+/** Ponto que pulsa enquanto algo está em andamento. */
+export function PulseDot({ color, size = 8, active = true }: { color: string; size?: number; active?: boolean }) {
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!active) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(v, { toValue: 1, duration: 900, useNativeDriver: true }),
+        Animated.timing(v, { toValue: 0, duration: 0, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [active, v]);
+  return (
+    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      {active ? (
+        <Animated.View
+          style={{
+            position: "absolute",
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: color,
+            opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] }),
+            transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 2.6] }) }],
+          }}
+        />
+      ) : null}
+      <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }} />
+    </View>
+  );
+}
+
+/** Círculo com a inicial da conta, na cor dela. */
+export function Avatar({ name, color = colors.accent, size = 36 }: { name: string; color?: string; size?: number }) {
+  const initial = (name.trim()[0] ?? "?").toUpperCase();
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: alpha(color, 0.18),
+        borderWidth: 1,
+        borderColor: alpha(color, 0.5),
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color, fontWeight: "800", fontSize: size * 0.42 }}>{initial}</Text>
+    </View>
+  );
+}
+
+/** Etiqueta pequena de status. */
+export function Pill({ label, color }: { label: string; color: string }) {
+  return (
+    <View style={[styles.pill, { backgroundColor: alpha(color, 0.14) }]}>
+      <Text style={[styles.pillText, { color }]}>{label}</Text>
+    </View>
+  );
+}
+
+export function Empty({
+  icon,
+  title,
+  hint,
+  children,
+}: {
+  icon?: string;
+  title: string;
+  hint?: string;
+  children?: ReactNode;
+}) {
   return (
     <View style={styles.empty}>
+      {icon ? (
+        <View style={styles.emptyIcon}>
+          <Text style={{ fontSize: 26, color: colors.accentSoft }}>{icon}</Text>
+        </View>
+      ) : null}
       <Text style={styles.emptyTitle}>{title}</Text>
+      {hint ? <Text style={styles.emptyHint}>{hint}</Text> : null}
       {children}
     </View>
   );
@@ -101,6 +181,19 @@ const styles = StyleSheet.create({
   chipText: { color: colors.muted, fontSize: 13 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   empty: { alignItems: "center", padding: 32, gap: 12 },
-  emptyTitle: { color: colors.muted, fontSize: 15, textAlign: "center" },
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyTitle: { color: colors.text, fontSize: 16, fontWeight: "600", textAlign: "center" },
+  emptyHint: { color: colors.muted, fontSize: 14, lineHeight: 20, textAlign: "center" },
+  pill: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
+  pillText: { fontSize: 11.5, fontWeight: "700" },
   section: { color: colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
 });

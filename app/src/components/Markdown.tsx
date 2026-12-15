@@ -1,0 +1,167 @@
+import { memo, type ReactNode } from "react";
+import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { colors, mono } from "@/lib/theme";
+
+/**
+ * Markdown leve para as respostas do agente: títulos, listas, citações, blocos de código,
+ * `código`, **negrito**, *itálico* e links. Sem dependências nativas.
+ */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return <View style={{ gap: 6 }}>{parseBlocks(text).map(renderBlock)}</View>;
+});
+
+type Block =
+  | { t: "code"; lang: string; body: string }
+  | { t: "h"; level: number; text: string }
+  | { t: "li"; marker: string; indent: number; text: string }
+  | { t: "quote"; text: string }
+  | { t: "hr" }
+  | { t: "p"; text: string };
+
+function parseBlocks(src: string): Block[] {
+  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const out: Block[] = [];
+  let para: string[] = [];
+  const flush = () => {
+    if (para.length) out.push({ t: "p", text: para.join("\n") });
+    para = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)/);
+    if (fence) {
+      flush();
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) body.push(lines[i++]);
+      out.push({ t: "code", lang: fence[2], body: body.join("\n") });
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      flush();
+      out.push({ t: "h", level: h[1].length, text: h[2] });
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      flush();
+      out.push({ t: "hr" });
+      continue;
+    }
+    const li = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (li) {
+      flush();
+      const marker = /\d/.test(li[2]) ? li[2].replace(")", ".") : "•";
+      out.push({ t: "li", marker, indent: Math.min(3, Math.floor(li[1].length / 2)), text: li[3] });
+      continue;
+    }
+    const q = line.match(/^>\s?(.*)$/);
+    if (q) {
+      flush();
+      const prev = out[out.length - 1];
+      if (prev?.t === "quote") prev.text += "\n" + q[1];
+      else out.push({ t: "quote", text: q[1] });
+      continue;
+    }
+    para.push(line);
+  }
+  flush();
+  return out;
+}
+
+function renderBlock(b: Block, i: number): ReactNode {
+  switch (b.t) {
+    case "code":
+      return (
+        <View key={i} style={styles.codeBox}>
+          {b.lang ? <Text style={styles.codeLang}>{b.lang}</Text> : null}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <Text style={styles.code} selectable>
+              {b.body}
+            </Text>
+          </ScrollView>
+        </View>
+      );
+    case "h":
+      return (
+        <Text key={i} style={[styles.text, styles.h, b.level <= 2 && styles.h1]} selectable>
+          {inline(b.text)}
+        </Text>
+      );
+    case "li":
+      return (
+        <View key={i} style={[styles.li, { paddingLeft: b.indent * 14 }]}>
+          <Text style={[styles.text, styles.marker]}>{b.marker}</Text>
+          <Text style={[styles.text, { flex: 1 }]} selectable>
+            {inline(b.text)}
+          </Text>
+        </View>
+      );
+    case "quote":
+      return (
+        <View key={i} style={styles.quote}>
+          <Text style={[styles.text, { color: colors.muted }]} selectable>
+            {inline(b.text)}
+          </Text>
+        </View>
+      );
+    case "hr":
+      return <View key={i} style={styles.hr} />;
+    default:
+      return (
+        <Text key={i} style={styles.text} selectable>
+          {inline(b.text)}
+        </Text>
+      );
+  }
+}
+
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+
+function inline(s: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  let k = 0;
+  for (const m of s.matchAll(INLINE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out.push(s.slice(last, idx));
+    const tok = m[0];
+    if (m[1]) out.push(<Text key={k++} style={styles.inlineCode}>{tok.slice(1, -1)}</Text>);
+    else if (m[2] || m[3]) out.push(<Text key={k++} style={styles.bold}>{tok.slice(2, -2)}</Text>);
+    else if (m[4]) out.push(<Text key={k++} style={styles.italic}>{tok.slice(1, -1)}</Text>);
+    else {
+      const link = m[5] ? tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/) : null;
+      const label = link ? link[1] : tok;
+      const url = link ? link[2] : tok;
+      out.push(
+        <Text key={k++} style={styles.link} onPress={() => Linking.openURL(url).catch(() => undefined)}>
+          {label}
+        </Text>,
+      );
+    }
+    last = idx + tok.length;
+  }
+  if (last < s.length) out.push(s.slice(last));
+  return out;
+}
+
+const styles = StyleSheet.create({
+  text: { color: colors.text, fontSize: 15, lineHeight: 22 },
+  h: { fontWeight: "700", fontSize: 16, marginTop: 4 },
+  h1: { fontSize: 18 },
+  li: { flexDirection: "row", gap: 8 },
+  marker: { color: colors.muted, minWidth: 14 },
+  quote: { borderLeftWidth: 3, borderLeftColor: colors.border, paddingLeft: 10 },
+  hr: { height: 1, backgroundColor: colors.border, marginVertical: 6 },
+  codeBox: { backgroundColor: colors.codeBg, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 10, gap: 4 },
+  codeLang: { color: colors.muted, fontSize: 11, fontWeight: "600", textTransform: "uppercase" },
+  code: { color: colors.text, fontFamily: mono, fontSize: 12.5, lineHeight: 18 },
+  inlineCode: { fontFamily: mono, fontSize: 13.5, backgroundColor: colors.cardAlt, color: colors.accentSoft },
+  bold: { fontWeight: "700" },
+  italic: { fontStyle: "italic" },
+  link: { color: colors.info, textDecorationLine: "underline" },
+});
