@@ -59,6 +59,8 @@ export async function showAdPrivacyOptions(): Promise<void> {
       if (epoch === consentEpoch) useAds.setState({ ready: true });
     }
   } catch {
-    /* formulário indisponível */
+    // Formulário indisponível: o consentimento não mudou, então refaz a inicialização que esta
+    // revisão invalidou (depois que a tentativa em andamento terminar).
+    void Promise.resolve(started).finally(() => void initAds());
   }
 }
