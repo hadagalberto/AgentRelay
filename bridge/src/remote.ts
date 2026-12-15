@@ -62,6 +62,38 @@ export async function tailscaleServe(port: number): Promise<boolean> {
   }
 }
 
+/** O `tailscale serve` está ativo e encaminhando para 127.0.0.1:<port>? */
+/**
+ * Confere se o `tailscale serve` HTTPS (443) roteia o caminho /ws para este bridge.
+ * Usa a regra de prefixo mais longo que cobre /ws, como o próprio serve faz.
+ */
+export async function tailscaleServeActive(port: number): Promise<boolean> {
+  try {
+    const { stdout } = await run(tailscaleBinary(), ["serve", "status", "--json"], { timeout: 5000, windowsHide: true });
+    return serveRoutesWs(JSON.parse(stdout), port);
+  } catch {
+    return false;
+  }
+}
+
+type ServeWeb = Record<string, { Handlers?: Record<string, { Proxy?: string }> }>;
+type ServeStatus = { Web?: ServeWeb; Foreground?: Record<string, { Web?: ServeWeb }> };
+
+export function serveRoutesWs(status: ServeStatus, port: number): boolean {
+  const target = new RegExp(`^(https?://)?(127\\.0\\.0\\.1|localhost):${port}/?$`);
+  // Rotas de `serve --bg` ficam em Web; as de um `serve` em primeiro plano ficam em Foreground[sessão].Web.
+  const webs = [status.Web ?? {}, ...Object.values(status.Foreground ?? {}).map((f) => f.Web ?? {})];
+  for (const [hostPort, web] of webs.flatMap((w) => Object.entries(w))) {
+    if (!hostPort.endsWith(":443")) continue;
+    const prefixes = Object.keys(web.Handlers ?? {})
+      .filter((p) => p === "/" || p === "/ws" || p === "/ws/")
+      .sort((a, b) => b.length - a.length);
+    const best = prefixes[0];
+    if (best && target.test(web.Handlers![best].Proxy ?? "")) return true;
+  }
+  return false;
+}
+
 export async function tailscaleServeOff(): Promise<void> {
   try {
     await run(tailscaleBinary(), ["serve", "--https=443", "off"], { timeout: 10000, windowsHide: true });
@@ -98,7 +130,8 @@ export async function discoverEndpoints(host: string, port: number, ts: Tailscal
       console.warn("[tailscale] Tailscale não está rodando/logado neste PC.");
     }
   }
-  if (!localOnly) for (const ip of lanAddresses()) eps.push({ kind: "lan", url: `ws://${ip}:${port}`, label: `Rede local (${ip})` });
+  if (!localOnly)
+    for (const ip of lanAddresses()) eps.push({ kind: "lan", url: `ws://${ip}:${port}`, label: `Rede local (${ip})` });
   eps.push({ kind: "local", url: `ws://127.0.0.1:${port}`, label: "Somente este PC" });
   return eps;
 }

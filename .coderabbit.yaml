@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Configuração do CodeRabbit: https://docs.coderabbit.ai/reference/configuration
+language: pt-BR
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  review_status: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: true
+  path_filters:
+    - "!**/package-lock.json"
+    - "!app/assets/**"
+  path_instructions:
+    - path: "bridge/src/**"
+      instructions: |
+        Servidor Node/TypeScript que roda no PC do usuário e executa agentes de código.
+        Dê atenção a: autenticação do WebSocket por token, exposição de rede (host/porta, Tailscale),
+        execução de processos e variáveis de ambiente por conta (CLAUDE_CONFIG_DIR, remoção de
+        ANTHROPIC_API_KEY), tratamento de erros que derrubem o processo e vazamento de dados entre contas.
+        Os tipos em bridge/src/types.ts precisam continuar espelhados em app/src/lib/protocol.ts.
+    - path: "app/src/**"
+      instructions: |
+        App Expo (SDK 58) com Expo Router. Verifique APIs do Expo contra a versão do SDK,
+        reconexão do WebSocket, renderização de listas longas (FlatList), segurança do token
+        (expo-secure-store) e compatibilidade Android/iOS.
+    - path: ".github/workflows/**"
+      instructions: |
+        Verifique permissões mínimas, uso de secrets (nunca impressos em log) e se o build de
+        release continua funcionando sem os secrets opcionais (keystore, NPM_TOKEN).
+
+chat:
+  auto_reply: true

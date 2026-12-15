@@ -131,7 +131,10 @@ export interface SessionSink {
   model(model: string): void;
   status(status: SessionStatus): void;
   cost(totalUsd: number): void;
-  requestPermission(req: Omit<PermissionRequest, "requestId" | "sessionId" | "createdAt">, signal: AbortSignal): Promise<PermissionDecision>;
+  requestPermission(
+    req: Omit<PermissionRequest, "requestId" | "sessionId" | "createdAt">,
+    signal: AbortSignal,
+  ): Promise<PermissionDecision>;
 }
 
 /** Uma sessão viva controlada pelo provider. */

@@ -259,8 +259,7 @@ export class ClaudeProvider implements AgentProvider {
             },
             opts.signal,
           );
-          if (!decision.allow)
-            return { behavior: "deny", message: decision.message || "O usuário negou pelo app AgentRelay." };
+          if (!decision.allow) return { behavior: "deny", message: decision.message || "O usuário negou pelo app AgentRelay." };
           const updatedInput = decision.answers ? { ...toolInput, answers: decision.answers } : undefined;
           return {
             behavior: "allow",

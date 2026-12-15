@@ -1,215 +1,233 @@
 import { timingSafeEqual } from "node:crypto";
+import { createRequire } from "node:module";
 import { readdirSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { homedir, hostname } from "node:os";
 import { dirname, join, parse, resolve } from "node:path";
 import qrcode from "qrcode-terminal";
 import { WebSocket, WebSocketServer } from "ws";
-import { CONFIG_PATH, loadConfig } from "./config.js";
+import { CONFIG_PATH, type BridgeConfig } from "./config.js";
 import { Hub } from "./hub.js";
 import { ClaudeProvider } from "./providers/claude.js";
-import { discoverEndpoints, pairingLink, tailscaleServeOff } from "./remote.js";
+import { discoverEndpoints, pairingLink, tailscaleServeOff, type Endpoint } from "./remote.js";
 import type { AgentProvider, PermissionMode } from "./types.js";
 
-const VERSION = "0.1.0";
-const cfg = loadConfig();
+// Lido do package.json (src/ e dist/ ficam no mesmo nível dele).
+export const VERSION: string = createRequire(import.meta.url)("../package.json").version;
 
-// Registre aqui novos providers (Codex, opencode...) quando forem implementados.
-const providers = new Map<string, AgentProvider>();
-for (const p of [new ClaudeProvider()]) providers.set(p.kind, p);
-
-const hub = new Hub(cfg, providers);
-
-function authorized(req: IncomingMessage): boolean {
-  const url = new URL(req.url ?? "/", "http://x");
-  const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
-  const given = Buffer.from(header || url.searchParams.get("token") || "");
-  const expected = Buffer.from(cfg.token);
-  return given.length === expected.length && timingSafeEqual(given, expected);
-}
-
-const http = createServer((req, res) => {
-  if (req.url === "/health") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, name: "agentrelay", version: VERSION }));
-    return;
-  }
-  res.writeHead(404).end();
-});
-
-const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
-
-http.on("upgrade", (req, socket, head) => {
-  const path = new URL(req.url ?? "/", "http://x").pathname;
-  if (path !== "/ws" && path !== "/") return socket.destroy();
-  if (!authorized(req)) {
-    socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-    return socket.destroy();
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
-});
-
-interface Client {
-  ws: WebSocket;
-  subs: Set<string>;
-  alive: boolean;
-}
-const clients = new Set<Client>();
-
-function send(c: Client, msg: unknown) {
-  if (c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify(msg));
-}
-function broadcast(msg: unknown, filter?: (c: Client) => boolean) {
-  for (const c of clients) if (!filter || filter(c)) send(c, msg);
-}
-
-hub.on("session", (info) => broadcast({ type: "session", session: info }));
-hub.on("removed", (sessionId) => broadcast({ type: "removed", sessionId }));
-hub.on("event", (sessionId, event) => broadcast({ type: "event", sessionId, event }, (c) => c.subs.has(sessionId)));
-hub.on("permission", (request, session) => broadcast({ type: "permission", request, session }));
-
-/** Lista subpastas para o app escolher onde abrir uma sessão. */
-function listDirs(path?: string) {
-  const base = resolve(path || homedir());
-  const entries = readdirSync(base, { withFileTypes: true })
-    .filter((e) => {
-      if (e.name.startsWith(".") || e.name.startsWith("$")) return false;
-      if (e.isDirectory()) return true;
-      if (e.isSymbolicLink()) {
-        try {
-          return statSync(join(base, e.name)).isDirectory();
-        } catch {
-          return false;
-        }
-      }
-      return false;
-    })
-    .map((e) => e.name)
-    .sort((a, b) => a.localeCompare(b));
-  const parent = dirname(base);
-  return { path: base, parent: parent !== base ? parent : null, root: parse(base).root, dirs: entries };
-}
-
-type Handler = (c: Client, m: any) => Promise<unknown> | unknown;
-const handlers: Record<string, Handler> = {
-  hello: () => ({
-    server: { name: hostname(), version: VERSION, platform: process.platform },
-    accounts: hub.accounts(),
-    projects: hub.projects(),
-    sessions: hub.list(),
-  }),
-  sessions: () => hub.list(),
-  history: (_c, m) => hub.history(m.accountId, Math.min(Number(m.limit) || 50, 200)),
-  transcript: (_c, m) => hub.transcript(m.accountId, m.nativeId),
-  list_dirs: (_c, m) => listDirs(m.path && m.child ? join(m.path, String(m.child)) : m.path),
-  create: async (c, m) => {
-    const info = await hub.create(m.accountId, {
-      cwd: m.cwd,
-      prompt: m.prompt || undefined,
-      model: m.model || undefined,
-      permissionMode: m.permissionMode as PermissionMode | undefined,
-      title: m.title,
-    });
-    c.subs.add(info.id);
-    return info;
-  },
-  resume: async (c, m) => {
-    const info = await hub.create(m.accountId, {
-      cwd: m.cwd,
-      prompt: m.prompt || undefined,
-      resumeNativeId: m.nativeId,
-      model: m.model || undefined,
-      permissionMode: m.permissionMode as PermissionMode | undefined,
-      title: m.title,
-    });
-    c.subs.add(info.id);
-    return info;
-  },
-  subscribe: (c, m) => {
-    const snap = hub.snapshot(m.sessionId, Number(m.afterId) || 0);
-    c.subs.add(m.sessionId);
-    return snap;
-  },
-  unsubscribe: (c, m) => {
-    c.subs.delete(m.sessionId);
-    return true;
-  },
-  send: (_c, m) => hub.send(m.sessionId, String(m.text ?? "")),
-  interrupt: (_c, m) => hub.interrupt(m.sessionId),
-  set_mode: (_c, m) => hub.setPermissionMode(m.sessionId, m.mode),
-  set_model: (_c, m) => hub.setModel(m.sessionId, m.model),
-  permission: (_c, m) =>
-    hub.respond(m.sessionId, m.requestId, {
-      allow: !!m.allow,
-      always: !!m.always,
-      message: m.message,
-      answers: m.answers,
-    }),
-  close: (_c, m) => hub.close(m.sessionId),
-};
-
-wss.on("connection", (ws, req) => {
-  const c: Client = { ws, subs: new Set(), alive: true };
-  clients.add(c);
-  console.log(`[ws] app conectado de ${req.socket.remoteAddress} (${clients.size} conectado(s))`);
-  ws.on("pong", () => (c.alive = true));
-  ws.on("close", () => {
-    clients.delete(c);
-    console.log(`[ws] app desconectado (${clients.size} conectado(s))`);
-  });
-  ws.on("message", async (raw) => {
-    let m: any;
-    try {
-      m = JSON.parse(raw.toString());
-    } catch {
-      return send(c, { type: "error", message: "JSON inválido" });
-    }
-    const h = handlers[m?.type];
-    if (!h) return send(c, { type: "error", reqId: m?.reqId, message: `Comando desconhecido: ${m?.type}` });
-    try {
-      const data = await h(c, m);
-      send(c, { type: "ok", reqId: m.reqId, data: data ?? null });
-    } catch (err: any) {
-      send(c, { type: "error", reqId: m.reqId, message: String(err?.message ?? err) });
-    }
-  });
-});
-
-const heartbeat = setInterval(() => {
-  for (const c of clients) {
-    if (!c.alive) {
-      c.ws.terminate();
-      continue;
-    }
-    c.alive = false;
-    c.ws.ping();
-  }
-}, 30_000);
-
-http.listen(cfg.port, cfg.host, async () => {
-  console.log(`\nAgentRelay bridge v${VERSION}`);
-  console.log(`Config: ${CONFIG_PATH}`);
-  console.log(`Contas: ${cfg.accounts.map((a) => `${a.name} [${a.provider}${a.profileDir ? ` @ ${a.profileDir}` : ""}]`).join(", ")}`);
-  const endpoints = await discoverEndpoints(cfg.host, cfg.port, cfg.tailscale);
+/** Mostra os endereços, o QR code e o link de pareamento. */
+export function printPairing(token: string, endpoints: Endpoint[]) {
   console.log("\nEndereços para o app:");
   for (const e of endpoints) console.log(`  • ${e.label}: ${e.url}`);
-  const link = pairingLink(cfg.token, endpoints);
-  console.log("\nAbra o app AgentRelay > Adicionar PC > Ler QR code:\n");
+  const link = pairingLink(token, endpoints);
+  console.log("\nNo app AgentRelay: Parear um PC > Ler QR code\n");
   qrcode.generate(link, { small: true }, (q) => console.log(q));
   console.log(`Ou cole este link no app:\n${link}\n`);
-});
-
-let stopping = false;
-async function shutdown() {
-  if (stopping) return;
-  stopping = true;
-  console.log("\nEncerrando…");
-  clearInterval(heartbeat);
-  hub.shutdown();
-  if (cfg.tailscale.serve) await tailscaleServeOff();
-  wss.close();
-  http.close();
-  process.exit(0);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+
+export function startServer(cfg: BridgeConfig) {
+  // Registre aqui novos providers (Codex, opencode...) quando forem implementados.
+  const providers = new Map<string, AgentProvider>();
+  for (const p of [new ClaudeProvider()]) providers.set(p.kind, p);
+
+  const hub = new Hub(cfg, providers);
+
+  function authorized(req: IncomingMessage): boolean {
+    const url = new URL(req.url ?? "/", "http://x");
+    const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+    const given = Buffer.from(header || url.searchParams.get("token") || "");
+    const expected = Buffer.from(cfg.token);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  }
+
+  const http = createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, name: "agentrelay", version: VERSION }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+
+  http.on("upgrade", (req, socket, head) => {
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path !== "/ws" && path !== "/") return socket.destroy();
+    if (!authorized(req)) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return socket.destroy();
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+  });
+
+  interface Client {
+    ws: WebSocket;
+    subs: Set<string>;
+    alive: boolean;
+  }
+  const clients = new Set<Client>();
+
+  function send(c: Client, msg: unknown) {
+    if (c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify(msg));
+  }
+  function broadcast(msg: unknown, filter?: (c: Client) => boolean) {
+    for (const c of clients) if (!filter || filter(c)) send(c, msg);
+  }
+
+  hub.on("session", (info) => broadcast({ type: "session", session: info }));
+  hub.on("removed", (sessionId) => broadcast({ type: "removed", sessionId }));
+  hub.on("event", (sessionId, event) => broadcast({ type: "event", sessionId, event }, (c) => c.subs.has(sessionId)));
+  hub.on("permission", (request, session) => broadcast({ type: "permission", request, session }));
+
+  /** Lista subpastas para o app escolher onde abrir uma sessão. */
+  function listDirs(path?: string) {
+    const base = resolve(path || homedir());
+    const entries = readdirSync(base, { withFileTypes: true })
+      .filter((e) => {
+        if (e.name.startsWith(".") || e.name.startsWith("$")) return false;
+        if (e.isDirectory()) return true;
+        if (e.isSymbolicLink()) {
+          try {
+            return statSync(join(base, e.name)).isDirectory();
+          } catch {
+            return false;
+          }
+        }
+        return false;
+      })
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b));
+    const parent = dirname(base);
+    return { path: base, parent: parent !== base ? parent : null, root: parse(base).root, dirs: entries };
+  }
+
+  type Handler = (c: Client, m: any) => Promise<unknown> | unknown;
+  const handlers: Record<string, Handler> = {
+    hello: () => ({
+      server: { name: hostname(), version: VERSION, platform: process.platform },
+      accounts: hub.accounts(),
+      projects: hub.projects(),
+      sessions: hub.list(),
+    }),
+    sessions: () => hub.list(),
+    history: (_c, m) => hub.history(m.accountId, Math.min(Number(m.limit) || 50, 200)),
+    transcript: (_c, m) => hub.transcript(m.accountId, m.nativeId),
+    list_dirs: (_c, m) => listDirs(m.path && m.child ? join(m.path, String(m.child)) : m.path),
+    create: async (c, m) => {
+      const info = await hub.create(m.accountId, {
+        cwd: m.cwd,
+        prompt: m.prompt || undefined,
+        model: m.model || undefined,
+        permissionMode: m.permissionMode as PermissionMode | undefined,
+        title: m.title,
+      });
+      c.subs.add(info.id);
+      return info;
+    },
+    resume: async (c, m) => {
+      const info = await hub.create(m.accountId, {
+        cwd: m.cwd,
+        prompt: m.prompt || undefined,
+        resumeNativeId: m.nativeId,
+        model: m.model || undefined,
+        permissionMode: m.permissionMode as PermissionMode | undefined,
+        title: m.title,
+      });
+      c.subs.add(info.id);
+      return info;
+    },
+    subscribe: (c, m) => {
+      const snap = hub.snapshot(m.sessionId, Number(m.afterId) || 0);
+      c.subs.add(m.sessionId);
+      return snap;
+    },
+    unsubscribe: (c, m) => {
+      c.subs.delete(m.sessionId);
+      return true;
+    },
+    send: (_c, m) => hub.send(m.sessionId, String(m.text ?? "")),
+    interrupt: (_c, m) => hub.interrupt(m.sessionId),
+    set_mode: (_c, m) => hub.setPermissionMode(m.sessionId, m.mode),
+    set_model: (_c, m) => hub.setModel(m.sessionId, m.model),
+    permission: (_c, m) =>
+      hub.respond(m.sessionId, m.requestId, {
+        allow: !!m.allow,
+        always: !!m.always,
+        message: m.message,
+        answers: m.answers,
+      }),
+    close: (_c, m) => hub.close(m.sessionId),
+  };
+
+  wss.on("connection", (ws, req) => {
+    const c: Client = { ws, subs: new Set(), alive: true };
+    clients.add(c);
+    console.log(`[ws] app conectado de ${req.socket.remoteAddress} (${clients.size} conectado(s))`);
+    ws.on("pong", () => (c.alive = true));
+    ws.on("close", () => {
+      clients.delete(c);
+      console.log(`[ws] app desconectado (${clients.size} conectado(s))`);
+    });
+    ws.on("message", async (raw) => {
+      let m: any;
+      try {
+        m = JSON.parse(raw.toString());
+      } catch {
+        return send(c, { type: "error", message: "JSON inválido" });
+      }
+      const h = handlers[m?.type];
+      if (!h) return send(c, { type: "error", reqId: m?.reqId, message: `Comando desconhecido: ${m?.type}` });
+      try {
+        const data = await h(c, m);
+        send(c, { type: "ok", reqId: m.reqId, data: data ?? null });
+      } catch (err: any) {
+        send(c, { type: "error", reqId: m.reqId, message: String(err?.message ?? err) });
+      }
+    });
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const c of clients) {
+      if (!c.alive) {
+        c.ws.terminate();
+        continue;
+      }
+      c.alive = false;
+      c.ws.ping();
+    }
+  }, 30_000);
+
+  http.on("error", (err: any) => {
+    if (err?.code === "EADDRINUSE")
+      console.error(`\nA porta ${cfg.port} já está em uso. Outro AgentRelay já está rodando? Use --port para escolher outra.`);
+    else console.error(err);
+    process.exit(1);
+  });
+
+  http.listen(cfg.port, cfg.host, async () => {
+    console.log(`\nAgentRelay v${VERSION}`);
+    console.log(`Config: ${CONFIG_PATH}`);
+    console.log(
+      `Contas: ${cfg.accounts.map((a) => `${a.name} [${a.provider}${a.profileDir ? ` @ ${a.profileDir}` : ""}]`).join(", ") || "(nenhuma, rode: agentrelay setup)"}`,
+    );
+    const endpoints = await discoverEndpoints(cfg.host, cfg.port, cfg.tailscale);
+    printPairing(cfg.token, endpoints);
+    console.log("Pressione Ctrl+C para parar.\n");
+  });
+
+  let stopping = false;
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    console.log("\nEncerrando…");
+    clearInterval(heartbeat);
+    hub.shutdown();
+    if (cfg.tailscale.serve) await tailscaleServeOff();
+    wss.close();
+    http.close();
+    process.exit(0);
+  }
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}

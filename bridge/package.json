@@ -1,15 +1,14 @@
 {
-  "name": "agentrelay-bridge",
+  "name": "agentrelay",
   "version": "0.1.0",
-  "description": "Bridge que expõe sessões de agentes de código (Claude Code, etc.) de várias contas para o app AgentRelay",
+  "description": "Controle pelo celular sessões do Claude Code (e outros agentes) de várias contas ao mesmo tempo",
   "scripts": {
-    "dev": "tsx src/server.ts",
+    "dev": "tsx src/cli.ts",
     "build": "tsc",
-    "start": "node dist/server.js",
-    "login": "tsx src/cli.ts login",
-    "accounts": "tsx src/cli.ts accounts",
+    "prepack": "npm run build",
+    "start": "node dist/cli.js start",
     "typecheck": "tsc --noEmit",
-    "add": "tsx src/cli.ts add"
+    "format": "prettier --write src"
   },
   "license": "MIT",
   "dependencies": {
@@ -21,11 +20,33 @@
     "@types/node": "^26.6.12",
     "@types/qrcode-terminal": "^0.12.2",
     "@types/ws": "^8.18.2",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "type": "module",
   "engines": {
     "node": ">=20"
-  }
+  },
+  "bin": {
+    "agentrelay": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hadagalberto/AgentRelay.git",
+    "directory": "bridge"
+  },
+  "homepage": "https://github.com/hadagalberto/AgentRelay#readme",
+  "keywords": [
+    "claude",
+    "claude-code",
+    "agent",
+    "remote",
+    "mobile",
+    "tailscale"
+  ]
 }

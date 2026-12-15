@@ -92,7 +92,11 @@ export class Hub extends EventEmitter {
     const all = await Promise.all(
       accounts
         .filter((a) => this.providers.has(a.provider))
-        .map((a) => this.provider(a).listHistory(a, limit).catch(() => [] as HistoryItem[])),
+        .map((a) =>
+          this.provider(a)
+            .listHistory(a, limit)
+            .catch(() => [] as HistoryItem[]),
+        ),
     );
     const live = new Set(this.list().map((s) => `${s.accountId}:${s.nativeId}`));
     return all
@@ -107,14 +111,10 @@ export class Hub extends EventEmitter {
     return this.provider(a).loadTranscript(a, nativeId);
   }
 
-  async create(
-    accountId: string,
-    params: StartParams & { title?: string },
-  ): Promise<SessionInfo> {
+  async create(accountId: string, params: StartParams & { title?: string }): Promise<SessionInfo> {
     const account = this.account(accountId);
     const provider = this.provider(account);
-    if (!existsSync(params.cwd) || !statSync(params.cwd).isDirectory())
-      throw new Error(`Pasta não existe no PC: ${params.cwd}`);
+    if (!existsSync(params.cwd) || !statSync(params.cwd).isDirectory()) throw new Error(`Pasta não existe no PC: ${params.cwd}`);
 
     const now = Date.now();
     const id = randomUUID();
@@ -158,8 +158,7 @@ export class Hub extends EventEmitter {
         model: (m) => this.update(session, { model: m }),
         cost: (c) => this.update(session, { costUsd: c }),
         status: (st) => {
-          if (st === "idle" || st === "running" || st === "starting")
-            if (session.pending.size > 0) st = "waiting_input";
+          if (st === "idle" || st === "running" || st === "starting") if (session.pending.size > 0) st = "waiting_input";
           if (session.info.status !== st) this.update(session, { status: st });
           if (st === "closed" || st === "error") this.rejectAll(session);
         },

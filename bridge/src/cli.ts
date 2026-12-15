@@ -1,67 +1,437 @@
-// Utilitário de linha de comando para gerenciar as contas do bridge.
-//   npm run accounts                       lista as contas e se estão logadas
-//   npm run add -- <id> "<nome>" [pasta]   adiciona uma conta do Claude
-//   npm run login -- <id>                  faz login (abre o navegador) naquela conta
+#!/usr/bin/env node
+// CLI do AgentRelay. `agentrelay` sem argumentos faz o setup na primeira vez e
+// depois só inicia o servidor.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { expandHome, loadConfig, saveConfig } from "./config.js";
+import { basename, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import {
+  ACCOUNT_COLORS,
+  CONFIG_PATH,
+  configExists,
+  expandHome,
+  loadConfig,
+  persistTokenIfNew,
+  rotateToken,
+  saveConfig,
+  setConfigPath,
+  type BridgeConfig,
+} from "./config.js";
 import { claudeEnv } from "./providers/claude.js";
+import { discoverEndpoints, tailscaleServeActive, tailscaleStatus } from "./remote.js";
+import { printPairing, startServer, VERSION } from "./server.js";
+import type { AccountConfig } from "./types.js";
 
-const [cmd, ...args] = process.argv.slice(2);
-const cfg = loadConfig();
 const isWin = process.platform === "win32";
+const c = {
+  bold: (s: string) => `\x1b[1m${s}\x1b[0m`,
+  dim: (s: string) => `\x1b[2m${s}\x1b[0m`,
+  green: (s: string) => `\x1b[32m${s}\x1b[0m`,
+  yellow: (s: string) => `\x1b[33m${s}\x1b[0m`,
+  red: (s: string) => `\x1b[31m${s}\x1b[0m`,
+  cyan: (s: string) => `\x1b[36m${s}\x1b[0m`,
+};
 
-function account(id: string | undefined) {
-  const a = cfg.accounts.find((x) => x.id === id);
-  if (!a) {
-    console.error(`Conta "${id}" não existe. Contas: ${cfg.accounts.map((x) => x.id).join(", ")}`);
+// ---------------------------------------------------------------------------
+// Argumentos: posicionais + --flag valor / --flag
+
+const argv = process.argv.slice(2);
+const flags: Record<string, string | true> = {};
+const pos: string[] = [];
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a.startsWith("--")) {
+    const [k, v] = a.slice(2).split("=", 2);
+    if (v !== undefined) flags[k] = v;
+    else if (argv[i + 1] && !argv[i + 1].startsWith("-")) flags[k] = argv[++i];
+    else flags[k] = true;
+  } else if (a === "-h") flags.help = true;
+  else if (a === "-v") flags.version = true;
+  else pos.push(a);
+}
+if (typeof flags.config === "string") setConfigPath(flags.config);
+const str = (k: string) => (typeof flags[k] === "string" ? (flags[k] as string) : undefined);
+
+// ---------------------------------------------------------------------------
+// Utilidades
+
+let rl: ReturnType<typeof createInterface> | undefined;
+async function ask(q: string, def = ""): Promise<string> {
+  rl ??= createInterface({ input: process.stdin, output: process.stdout });
+  const a = (await rl.question(`${q}${def ? c.dim(` (${def})`) : ""}: `)).trim();
+  return a || def;
+}
+async function confirm(q: string, def = true): Promise<boolean> {
+  const a = (await ask(`${q} ${def ? "[S/n]" : "[s/N]"}`)).toLowerCase();
+  return a ? a.startsWith("s") || a.startsWith("y") : def;
+}
+function closePrompt() {
+  rl?.close();
+  rl = undefined;
+}
+
+function hasClaude(): boolean {
+  const r = spawnSync("claude", ["--version"], { encoding: "utf8", shell: isWin });
+  return r.status === 0;
+}
+
+interface AuthInfo {
+  loggedIn: boolean;
+  email?: string;
+  plan?: string;
+  method?: string;
+}
+
+function authStatus(account: AccountConfig): AuthInfo {
+  const r = spawnSync("claude", ["auth", "status", "--json"], { env: claudeEnv(account), encoding: "utf8", shell: isWin });
+  try {
+    const j = JSON.parse(r.stdout);
+    return {
+      loggedIn: !!j.loggedIn,
+      email: j.email ?? j.account?.email ?? j.emailAddress,
+      plan: j.subscriptionType ?? j.plan,
+      method: j.authMethod,
+    };
+  } catch {
+    return { loggedIn: false };
+  }
+}
+
+function describeAuth(a: AuthInfo) {
+  if (!a.loggedIn) return c.red("não logada");
+  return c.green(`logada${a.email ? ` como ${a.email}` : ""}${a.plan ? ` (${a.plan})` : ""}`);
+}
+
+function login(account: AccountConfig): Promise<number> {
+  if (account.profileDir) mkdirSync(account.profileDir, { recursive: true });
+  console.log(c.cyan(`\nAbrindo o login da conta "${account.name}"…`));
+  return new Promise((res) => {
+    const child = spawn("claude", ["auth", "login"], { env: claudeEnv(account), stdio: "inherit", shell: isWin });
+    child.on("exit", (code) => res(code ?? 0));
+  });
+}
+
+/** Perfis do Claude Code que já existem: ~/.claude e ~/.claude-* (e CLAUDE_CONFIG_DIR). */
+function discoverProfiles(): string[] {
+  const home = homedir();
+  const out = new Set<string>();
+  if (existsSync(join(home, ".claude"))) out.add("");
+  try {
+    for (const name of readdirSync(home)) {
+      if (!/^\.claude[-_.]/.test(name) || name === ".claude.json") continue;
+      const p = join(home, name);
+      try {
+        if (statSync(p).isDirectory()) out.add(p);
+      } catch {
+        /* ignora */
+      }
+    }
+  } catch {
+    /* ignora */
+  }
+  if (process.env.CLAUDE_CONFIG_DIR) out.add(resolve(process.env.CLAUDE_CONFIG_DIR));
+  return [...out];
+}
+
+function slug(s: string) {
+  return (
+    s
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "conta"
+  );
+}
+
+function uniqueId(cfg: BridgeConfig, base: string) {
+  let id = slug(base);
+  let n = 2;
+  while (cfg.accounts.some((a) => a.id === id)) id = `${slug(base)}-${n++}`;
+  return id;
+}
+
+function nextColor(cfg: BridgeConfig) {
+  return ACCOUNT_COLORS[cfg.accounts.length % ACCOUNT_COLORS.length];
+}
+
+function sameDir(a?: string, b?: string) {
+  const norm = (p?: string) => (p ? resolve(p).toLowerCase() : join(homedir(), ".claude").toLowerCase());
+  return norm(a) === norm(b);
+}
+
+// ---------------------------------------------------------------------------
+// Comandos
+
+async function setup() {
+  console.log(c.bold(`\nAgentRelay v${VERSION} · configuração\n`));
+  if (!hasClaude()) {
+    console.log(c.red("Não encontrei o comando `claude`. Instale o Claude Code e rode de novo:"));
+    console.log("  https://code.claude.com/docs/en/setup\n");
     process.exit(1);
   }
-  return a;
+  const cfg = loadConfig();
+
+  // 1. Contas que já existem no PC
+  console.log(c.bold("1. Contas do Claude Code"));
+  for (const dir of discoverProfiles()) {
+    const profileDir = dir || undefined;
+    if (cfg.accounts.some((a) => a.provider === "claude" && sameDir(a.profileDir, profileDir))) continue;
+    const probe: AccountConfig = { id: "_", name: "_", provider: "claude", profileDir };
+    const auth = authStatus(probe);
+    const label = profileDir ?? join(homedir(), ".claude");
+    console.log(`   Encontrei ${c.cyan(label)}: ${describeAuth(auth)}`);
+    if (!(await confirm("   Adicionar esta conta?", auth.loggedIn))) continue;
+    const suggested =
+      auth.email?.split("@")[0] ?? (profileDir ? basename(profileDir).replace(/^\.claude[-_.]?/, "") : "principal");
+    const name = await ask("   Nome para mostrar no app", suggested ? `Claude ${suggested}` : "Claude");
+    const acc: AccountConfig = {
+      id: uniqueId(cfg, suggested || name),
+      name,
+      provider: "claude",
+      profileDir,
+      color: nextColor(cfg),
+    };
+    cfg.accounts.push(acc);
+    if (!auth.loggedIn && (await confirm("   Fazer login agora?", true))) {
+      closePrompt();
+      await login(acc);
+    }
+  }
+  for (const a of cfg.accounts) console.log(`   • ${a.name} ${c.dim(a.profileDir ?? "~/.claude")}`);
+
+  while (
+    await confirm(
+      cfg.accounts.length ? "   Adicionar outra conta (novo login)?" : "   Adicionar uma conta?",
+      !cfg.accounts.length,
+    )
+  ) {
+    const name = await ask("   Nome da conta", `Claude ${cfg.accounts.length + 1}`);
+    const id = uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
+    const profileDir = join(homedir(), `.claude-${id}`);
+    const acc: AccountConfig = { id, name, provider: "claude", profileDir, color: nextColor(cfg) };
+    cfg.accounts.push(acc);
+    saveConfig(cfg);
+    closePrompt();
+    await login(acc);
+  }
+
+  // 2. Acesso remoto
+  console.log(c.bold("\n2. Acesso remoto"));
+  const ts = await tailscaleStatus();
+  if (ts?.Self && cfg.tailscale.enabled === false) {
+    console.log(c.yellow("   Tailscale desativado no config (tailscale.enabled = false); mantendo assim."));
+  } else if (ts?.Self) {
+    console.log(`   Tailscale ligado: ${c.green(ts.Self.DNSName?.replace(/\.$/, "") ?? "ok")}`);
+    cfg.tailscale.serve = await confirm(
+      "   Usar HTTPS pela tailnet (tailscale serve)? Precisa do HTTPS ligado na tailnet",
+      cfg.tailscale.serve,
+    );
+  } else {
+    console.log(c.yellow("   Tailscale não encontrado. O app vai funcionar só na mesma rede Wi-Fi."));
+    console.log(
+      c.dim(
+        "   Para acessar de qualquer lugar, instale em https://tailscale.com/download (PC e celular) e rode o setup de novo.",
+      ),
+    );
+  }
+
+  // 3. Pastas favoritas
+  console.log(c.bold("\n3. Pastas de projetos (atalhos no app)"));
+  for (;;) {
+    const p = await ask("   Caminho de uma pasta (Enter para pular)");
+    if (!p) break;
+    const full = expandHome(p)!;
+    if (!existsSync(full)) {
+      console.log(c.red(`   ${full} não existe.`));
+      continue;
+    }
+    if (!cfg.projects.some((x) => x.path === full)) cfg.projects.push({ name: basename(full) || full, path: full });
+  }
+
+  saveConfig(cfg);
+  console.log(c.green(`\nPronto! Configuração salva em ${CONFIG_PATH}`));
+  const start = await confirm("\nIniciar o AgentRelay agora?", true);
+  closePrompt();
+  if (start) {
+    const fresh = loadConfig();
+    applyServerFlags(fresh);
+    startServer(fresh);
+  } else console.log(`Para iniciar depois: ${c.bold("agentrelay start")}\n`);
 }
 
-switch (cmd) {
-  case "accounts": {
-    for (const a of cfg.accounts) {
-      let status = "?";
-      if (a.provider === "claude") {
-        const r = spawnSync("claude", ["auth", "status"], { env: claudeEnv(a), encoding: "utf8", shell: isWin });
-        status = r.status === 0 ? r.stdout.trim().split("\n").slice(0, 3).join(" | ") : "não logada (rode: npm run login -- " + a.id + ")";
-      }
-      console.log(`• ${a.id} — ${a.name} [${a.provider}] ${a.profileDir ?? "(perfil padrão)"}\n    ${status}`);
-    }
-    break;
+async function accounts() {
+  const cfg = loadConfig();
+  if (!cfg.accounts.length) return console.log("Nenhuma conta. Rode: agentrelay setup");
+  for (const a of cfg.accounts) {
+    const auth = a.provider === "claude" ? describeAuth(authStatus(a)) : c.dim("(sem verificação)");
+    console.log(`• ${c.bold(a.id)}  ${a.name} [${a.provider}]  ${c.dim(a.profileDir ?? "~/.claude")}\n    ${auth}`);
   }
-  case "add": {
-    const [id, name, dir] = args;
-    if (!id || !name) {
-      console.error('Uso: npm run add -- <id> "<nome>" [pasta do perfil]');
-      process.exit(1);
-    }
-    if (cfg.accounts.some((a) => a.id === id)) {
-      console.error(`Já existe uma conta "${id}".`);
-      process.exit(1);
-    }
-    const profileDir = expandHome(dir) ?? join(homedir(), `.claude-${id}`);
-    mkdirSync(profileDir, { recursive: true });
-    cfg.accounts.push({ id, name, provider: "claude", profileDir });
-    saveConfig(cfg);
-    console.log(`Conta "${id}" adicionada usando ${profileDir}.\nAgora rode: npm run login -- ${id}`);
-    break;
-  }
-  case "login": {
-    const a = account(args[0]);
-    if (a.profileDir) mkdirSync(a.profileDir, { recursive: true });
-    console.log(`Fazendo login na conta "${a.name}" (${a.profileDir ?? "perfil padrão ~/.claude"})…`);
-    const child = spawn("claude", ["auth", "login"], { env: claudeEnv(a), stdio: "inherit", shell: isWin });
-    child.on("exit", (code) => process.exit(code ?? 0));
-    break;
-  }
-  default:
-    console.log(`Comandos:
-  npm run accounts                        lista as contas e o status do login
-  npm run add -- <id> "<nome>" [pasta]    adiciona uma conta do Claude Code
-  npm run login -- <id>                   faz login na conta (abre o navegador)`);
 }
+
+async function accountAdd() {
+  const cfg = loadConfig();
+  const name = pos[2] ?? str("name") ?? (await ask("Nome da conta", `Claude ${cfg.accounts.length + 1}`));
+  const explicitId = flags.id === undefined ? undefined : (str("id") ?? "");
+  if (explicitId !== undefined) {
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(explicitId)) fail(`ID inválido: "${explicitId}". Use letras, números, - ou _.`);
+    if (cfg.accounts.some((a) => a.id === explicitId)) fail(`Já existe uma conta com o ID "${explicitId}".`);
+  }
+  const id = explicitId ?? uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
+  const profileDir = flags.default ? undefined : (expandHome(str("dir")) ?? join(homedir(), `.claude-${id}`));
+  const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
+  cfg.accounts.push(acc);
+  saveConfig(cfg);
+  console.log(c.green(`Conta "${name}" (${id}) adicionada${profileDir ? ` usando ${profileDir}` : ""}.`));
+  if (acc.provider === "claude" && !authStatus(acc).loggedIn) {
+    const go = flags["no-login"] ? false : await confirm("Fazer login agora?", true);
+    closePrompt();
+    if (go) process.exit(await login(acc));
+  }
+  closePrompt();
+}
+
+function accountRemove() {
+  const cfg = loadConfig();
+  const id = pos[2];
+  const before = cfg.accounts.length;
+  cfg.accounts = cfg.accounts.filter((a) => a.id !== id);
+  if (cfg.accounts.length === before) return fail(`Conta "${id}" não existe.`);
+  saveConfig(cfg);
+  console.log(`Conta "${id}" removida do AgentRelay (o login e o histórico continuam na pasta do perfil).`);
+}
+
+async function loginCmd() {
+  const cfg = loadConfig();
+  const id = pos[1] ?? pos[2];
+  const acc = cfg.accounts.find((a) => a.id === id);
+  if (!acc) return fail(`Conta "${id ?? ""}" não existe. Contas: ${cfg.accounts.map((a) => a.id).join(", ") || "(nenhuma)"}`);
+  process.exit(await login(acc));
+}
+
+function projectAdd() {
+  const cfg = loadConfig();
+  const p = expandHome(pos[2]);
+  if (!p || !existsSync(p)) return fail(`Pasta não encontrada: ${pos[2] ?? ""}`);
+  if (!cfg.projects.some((x) => x.path === p)) cfg.projects.push({ name: str("name") ?? basename(p), path: p });
+  saveConfig(cfg);
+  console.log(`Projeto ${p} adicionado.`);
+}
+
+function projectRemove() {
+  const cfg = loadConfig();
+  const key = pos[2];
+  const target = expandHome(key);
+  cfg.projects = cfg.projects.filter((x) => x.name !== key && x.path !== target);
+  saveConfig(cfg);
+  console.log("Projeto removido.");
+}
+
+function applyServerFlags(cfg: BridgeConfig) {
+  if (str("port")) cfg.port = Number(str("port"));
+  if (str("host")) cfg.host = str("host")!;
+}
+
+async function start() {
+  if (!configExists()) {
+    const legacy = resolve("config.json");
+    if (existsSync(legacy) && legacy !== CONFIG_PATH) {
+      console.log(c.yellow(`Achei ${legacy} (formato da v0.1). Para usá-lo: agentrelay --config ${legacy}`));
+      console.log(c.yellow(`ou mova-o para ${CONFIG_PATH}. Interrompa (Ctrl+C) se não quiser um config novo.`));
+    }
+    console.log(c.yellow("Nenhuma configuração encontrada. Vamos configurar primeiro."));
+    return setup();
+  }
+  const cfg = loadConfig();
+  cfg.token = persistTokenIfNew(cfg);
+  applyServerFlags(cfg);
+  if (!cfg.accounts.length) console.log(c.yellow("Nenhuma conta configurada. Rode: agentrelay setup"));
+  startServer(cfg);
+}
+
+async function pair() {
+  const cfg = loadConfig();
+  cfg.token = persistTokenIfNew(cfg);
+  if (flags.rotate) {
+    // Salva só o token novo: --host/--port valem apenas para o QR, nunca viram configuração.
+    rotateToken(cfg);
+    saveConfig(cfg);
+    console.log(c.yellow("Token trocado. Reinicie o AgentRelay e pareie o celular de novo."));
+  }
+  applyServerFlags(cfg);
+  const endpoints = await discoverEndpoints(cfg.host, cfg.port, { ...cfg.tailscale, serve: false });
+  // Só anuncia o HTTPS se o Tailscale está habilitado e o `tailscale serve` leva /ws a esta porta.
+  if (cfg.tailscale.enabled !== false && cfg.tailscale.serve && (await tailscaleServeActive(cfg.port))) {
+    const ts = await tailscaleStatus();
+    const dns = ts?.Self?.DNSName?.replace(/\.$/, "");
+    if (dns) endpoints.unshift({ kind: "tailscale-https", url: `wss://${dns}`, label: `Tailscale HTTPS (${dns})` });
+  }
+  printPairing(cfg.token, endpoints);
+}
+
+function help() {
+  console.log(`${c.bold(`AgentRelay v${VERSION}`)} · controle sessões de agentes de código de várias contas pelo celular
+
+${c.bold("Uso")}
+  agentrelay                         configura na primeira vez e inicia
+  agentrelay setup                   assistente: contas, login, Tailscale e pastas
+  agentrelay start [--port N]        inicia o servidor e mostra o QR code
+  agentrelay pair [--rotate]         mostra o QR code de novo (--rotate troca o token)
+
+  agentrelay accounts                lista as contas e o status do login
+  agentrelay account add [nome]      adiciona uma conta (--dir pasta, --default usa ~/.claude)
+  agentrelay account remove <id>     remove uma conta do AgentRelay
+  agentrelay login <id>              faz login numa conta (abre o navegador)
+
+  agentrelay project add <pasta>     adiciona um atalho de pasta no app
+  agentrelay project remove <pasta>
+
+${c.bold("Opções")}
+  --config <arquivo>                 usa outro arquivo de config
+                                     (padrão: ${CONFIG_PATH})
+`);
+}
+
+function fail(msg: string): never {
+  console.error(c.red(msg));
+  process.exit(1);
+}
+
+// ---------------------------------------------------------------------------
+
+async function main() {
+  if (flags.version) return console.log(VERSION);
+  if (flags.help) return help();
+  const [cmd, sub] = pos;
+  switch (cmd) {
+    case undefined:
+      return start();
+    case "setup":
+      return setup();
+    case "start":
+      return start();
+    case "pair":
+      return pair();
+    case "accounts":
+      return accounts();
+    case "account":
+      if (sub === "add") return accountAdd();
+      if (sub === "remove" || sub === "rm") return accountRemove();
+      if (sub === "list" || !sub) return accounts();
+      return fail(`Subcomando desconhecido: account ${sub}`);
+    case "login":
+      return loginCmd();
+    case "project":
+      if (sub === "add") return projectAdd();
+      if (sub === "remove" || sub === "rm") return projectRemove();
+      return fail(`Subcomando desconhecido: project ${sub ?? ""}`);
+    case "help":
+      return help();
+    default:
+      help();
+      fail(`Comando desconhecido: ${cmd}`);
+  }
+}
+
+main().catch((e) => fail(String(e?.message ?? e)));
