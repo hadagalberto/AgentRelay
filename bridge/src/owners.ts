@@ -8,7 +8,7 @@
 //      comparada com `sources` de cada conta;
 //   3. a conta dona da pasta (a primeira, se houver mais de uma).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { AccountConfig } from "./types.js";
 
@@ -49,11 +49,22 @@ export class OwnerStore {
   }
 }
 
-/** Compara pastas de perfil; sem diferenciar maiúsculas só onde o disco não diferencia (Windows/macOS). */
+/**
+ * Compara pastas de perfil. Se as duas existem, compara a identidade real (dispositivo + inode),
+ * o que acerta em qualquer disco, sensível a maiúsculas ou não. Se alguma ainda não existe,
+ * ignora maiúsculas só no Windows/macOS.
+ */
 export function sameProfileDir(a: string, b: string, caseInsensitive = process.platform === "win32" || process.platform === "darwin") {
   const x = resolve(a);
   const y = resolve(b);
-  return caseInsensitive ? x.toLowerCase() === y.toLowerCase() : x === y;
+  if (x === y) return true;
+  try {
+    const sa = statSync(x);
+    const sb = statSync(y);
+    return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {
+    return caseInsensitive && x.toLowerCase() === y.toLowerCase();
+  }
 }
 
 /**

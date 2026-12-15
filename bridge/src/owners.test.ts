@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -66,6 +66,14 @@ test("sameProfileDir: maiúsculas só importam em disco que diferencia", () => {
   assert.ok(!sameProfileDir("/tmp/Profile", "/tmp/profile", false));
   assert.ok(sameProfileDir("/tmp/profile/", "/tmp/profile", false));
   assert.ok(!sameProfileDir("/u/.claude", "/u/.claude-2"));
+  // Pastas que existem: decide pela identidade real, não pelo nome.
+  const up = join(tmp, "Profile");
+  const low = join(tmp, "profile");
+  mkdirSync(up, { recursive: true });
+  mkdirSync(low, { recursive: true });
+  const distinct = readdirSync(tmp).includes("Profile") && readdirSync(tmp).includes("profile");
+  assert.equal(sameProfileDir(up, low, true), !distinct);
+  assert.ok(sameProfileDir(up, join(up, "..", "Profile"), false));
 });
 
 test("readTranscriptSource lê o entrypoint e importTranscript copia a sessão", () => {
