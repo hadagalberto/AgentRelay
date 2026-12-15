@@ -7,6 +7,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { randomBytes } from "node:crypto";
 import { constants as fsConstants, closeSync, readFileSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -86,12 +87,15 @@ export function importTranscript(fromDir: string, toDir: string, nativeId: strin
   // (o SDK só lê <id>.jsonl, então o .bak não aparece como sessão).
   if (had) copyFileSync(dest, `${dest}.${Date.now()}.bak`, fsConstants.COPYFILE_EXCL);
   // Copia para um temporário e renomeia: uma interrupção nunca deixa um .jsonl parcial no destino.
-  const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${dest}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  let created = false;
   try {
     copyFileSync(src, tmp, fsConstants.COPYFILE_EXCL);
+    created = true;
     renameSync(tmp, dest);
   } catch (e) {
-    rmSync(tmp, { force: true });
+    // Só remove o temporário que esta chamada criou.
+    if (created) rmSync(tmp, { force: true });
     throw e;
   }
   return true;
