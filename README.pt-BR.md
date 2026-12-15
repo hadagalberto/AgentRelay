@@ -8,13 +8,20 @@
 [![Release](https://img.shields.io/github/v/release/hadagalberto/AgentRelay?include_prereleases&sort=semver)](https://github.com/hadagalberto/AgentRelay/releases)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
 ![Plataformas](https://img.shields.io/badge/app-Android%20%7C%20iOS%20(em%20breve)-3ddc84)
+[![npm](https://img.shields.io/npm/v/@hadagalberto.junior/agentrelay?label=npm)](https://www.npmjs.com/package/@hadagalberto.junior/agentrelay)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
+![Bridge](https://img.shields.io/badge/bridge-Windows%20%7C%20macOS%20%7C%20Linux-555)
 
 [English](README.md) · **Português (Brasil)** · [Español](README.es.md)
 
 </div>
 
 ---
+
+<p align="center">
+  <img src="docs/screenshots/dark.png" alt="AgentRelay: sessões, chat ao vivo, histórico e PCs (tema escuro)" width="100%">
+</p>
+<p align="center"><sub>Tema escuro por padrão, com tema claro (<a href="docs/screenshots/light.png">ver</a>) ou seguindo o sistema.</sub></p>
 
 O AgentRelay reúne num único app todas as sessões de agentes que rodam nas suas máquinas. Duas (ou dez) contas do Claude Code, em um ou mais computadores, numa lista só: converse com elas, aprove ferramentas, responda às perguntas do agente, troque o modo de permissão e retome sessões antigas de onde estiver.
 
@@ -41,7 +48,10 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 - **Chat completo.** Envie prompts, acompanhe as ferramentas e os resultados em tempo real e interrompa o agente.
 - **Aprovações no celular.** Quando o agente quer rodar um comando ou editar um arquivo, você permite, nega ou "sempre permite" por um card. Perguntas de múltipla escolha e aprovação de plano também funcionam.
 - **Modos de permissão e modelos.** Alterne entre `default`, `acceptEdits`, `plan`, `auto` e `bypassPermissions` e troque o modelo no meio da sessão.
+- **Sessões do terminal e do Desktop ao vivo.** Sessões abertas no terminal ou num app desktop aparecem no Histórico com o selo **ao vivo**. Abra para acompanhar em tempo real (só leitura) ou toque em **Assumir** para continuar pelo celular.
 - **Histórico e retomada.** Veja as sessões que já estão no disco de cada conta, inclusive as abertas no terminal ou num app desktop, leia o transcript e continue pelo celular.
+- **Tema escuro e claro.** Visual limpo e nativo, escuro por padrão, com tema claro ou seguindo o sistema.
+- **Windows, macOS e Linux.** O bridge é testado nos três no CI.
 - **Seu ambiente, intacto.** `CLAUDE.md`, settings, servidores MCP e skills são carregados como no terminal.
 - **Instalação com um comando.** `npm install -g @hadagalberto.junior/agentrelay` e um assistente que encontra suas contas e mostra um QR code para parear o app.
 - **Sem servidor intermediário.** O celular fala direto com o seu computador, com autenticação por token e integração com o Tailscale (criptografado com WireGuard, e HTTPS opcional via `tailscale serve`).
@@ -62,7 +72,7 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 - O **app** (React Native + Expo) conecta em um ou mais bridges por um WebSocket autenticado e junta todas as sessões numa só tela.
 - O protocolo entre eles só conhece eventos normalizados (mensagens, ferramentas, pedidos de permissão). É isso que permite plugar novos CLIs sem mudar o app.
 
-> Retomar uma sessão que ainda está aberta num terminal cria uma continuação separada; as duas não ficam sincronizadas. Para assumir uma sessão interativa que já está rodando no terminal, use o [Remote Control](https://code.claude.com/docs/en/remote-control) oficial.
+> Acompanhar uma sessão do terminal ou do Desktop é só leitura: o bridge lê o arquivo da transcrição e nunca escreve nele. **Assumir** continua a conversa pelo celular como uma nova continuação, então feche antes o terminal ou a janela do Desktop para não ficar com duas cópias rodando.
 
 ## Começo rápido
 
@@ -83,8 +93,7 @@ Na primeira execução, um assistente:
 4. pergunta suas pastas de projeto favoritas;
 5. inicia o servidor e mostra um **QR code**.
 
-> Enquanto o pacote não estiver no npm, instale pelo `.tgz` da [última release](https://github.com/hadagalberto/AgentRelay/releases):
-> `npm install -g https://github.com/hadagalberto/AgentRelay/releases/download/vX.Y.Z/agentrelay-X.Y.Z.tgz`
+> O pacote no npm é `@hadagalberto.junior/agentrelay`; o comando instalado é `agentrelay`. Cada release também traz o pacote como `.tgz` na [página de releases](https://github.com/hadagalberto/AgentRelay/releases).
 
 ### 2. No celular
 
