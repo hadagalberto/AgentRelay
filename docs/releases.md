@@ -86,7 +86,10 @@ Sem configuração, o APK sai assinado com a chave de debug do template. A chave
    - Linux: `base64 -w0 agentrelay.keystore > keystore.b64` (macOS: `base64 -i agentrelay.keystore > keystore.b64`)
    - Windows (PowerShell): `[Convert]::ToBase64String([IO.File]::ReadAllBytes("agentrelay.keystore")) > keystore.b64`
 
-3. Em **Settings > Secrets and variables > Actions**, crie:
+3. Crie o environment `release` em **Settings > Environments > New environment** (o primeiro release completo também o cria, sem regras). Nele:
+
+   - Em **Deployment branches and tags**, escolha *Selected branches and tags* e adicione a branch `main` e a regra de tag `v*`.
+   - Em **Environment secrets**, crie:
 
    | Secret | Valor |
    | - | - |
@@ -94,6 +97,10 @@ Sem configuração, o APK sai assinado com a chave de debug do template. A chave
    | `ANDROID_KEYSTORE_PASSWORD` | senha da keystore |
    | `ANDROID_KEY_ALIAS` | `agentrelay` |
    | `ANDROID_KEY_PASSWORD` | senha da chave |
+
+   Só o job `sign` usa esse environment, e ele só roda em release completo. O build do APK e do AAB acontece antes, em outro job, sem acesso à keystore; builds de PR nunca chegam ao `sign`.
+
+   > Se esses secrets ainda estão em **Repository secrets** (configuração antiga), o release continua funcionando, mas qualquer job do repositório consegue lê-los. Recrie-os no environment `release` e apague os do repositório.
 
 Guarde a keystore num lugar seguro: sem ela não dá para publicar atualizações com a mesma chave. Nunca faça commit dela.
 

@@ -17,9 +17,10 @@
 #  - Manual: Actions > Build e release > Run workflow, com "release" = nenhum, cli ou completo.
 # As tags criadas pelo próprio workflow (GITHUB_TOKEN) não disparam outro run, então não há publicação dupla.
 #
-# Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD existirem, o APK de release é assinado com a sua
-# chave. Sem eles, sai assinado com a chave de debug do template. Veja docs/releases.md.
+# Assinatura do APK/AAB: só no job "sign", que roda no environment "release" e apenas em release
+# completo. Os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e
+# ANDROID_KEY_PASSWORD ficam nesse environment, então builds de PR nunca recebem a keystore.
+# Sem eles, o APK sai com a chave de debug do template. Veja docs/releases.md.
 name: Build e release
 
 on:
@@ -207,35 +208,95 @@ jobs:
         working-directory: app/android
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Assinar (chave do projeto em releases, se configurada)
+      - name: Compilar AAB (Google Play)
+        if: needs.version.outputs.mode == 'full'
+        working-directory: app/android
+        run: ./gradlew bundleRelease --no-daemon
+
+      # Este job não tem acesso à keystore. Build de teste: o APK sai com a chave de debug.
+      # Release completo: o APK e o AAB seguem para o job "sign", no environment "release".
+      - name: Separar os arquivos
         env:
           MODE: ${{ needs.version.outputs.mode }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist ../build-out
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          if [[ "$MODE" == full ]]; then
+            cp "$APK" ../build-out/app-release.apk
+            cp android/app/build/outputs/bundle/release/app-release.aab ../build-out/app-release.aab
+          else
+            echo "::warning::APK assinado com a chave de debug (build de teste)."
+            cp "$APK" "../dist/AgentRelay-${VERSION}.apk"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.mode != 'full'
+        with:
+          name: apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.mode == 'full'
+        with:
+          name: android-unsigned
+          path: build-out/*
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    # Único job com a keystore: environment "release" (só main e tags v*), só em release completo.
+    needs: [version, android, reserve-tag]
+    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.reserve-tag.result != 'failure' }}
+    runs-on: ubuntu-latest
+    environment: release
+    outputs:
+      signed: ${{ steps.apk.outputs.signed }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-unsigned
+          path: build-out
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Assinar APK
+        id: apk
+        env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          mkdir -p ../dist
-          APK=android/app/build/outputs/apk/release/app-release.apk
-          OUT="../dist/AgentRelay-${VERSION}.apk"
-          # A chave oficial só assina releases completos; PRs e builds de teste usam a chave de debug.
-          if [ -n "$KEYSTORE_B64" ] && [[ "$MODE" == full ]]; then
+          set -euo pipefail
+          mkdir -p dist
+          APK=build-out/app-release.apk
+          OUT="dist/AgentRelay-${VERSION}.apk"
+          if [ -n "$KEYSTORE_B64" ]; then
             BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            KS="$RUNNER_TEMP/release.keystore"
+            trap 'rm -f "$KS"' EXIT
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
             "$BT/apksigner" sign \
-              --ks "$RUNNER_TEMP/release.keystore" \
+              --ks "$KS" \
               --ks-pass env:KS_PASS \
               --ks-key-alias "$KEY_ALIAS" \
               --key-pass env:KEY_PASS \
               --out "$OUT" "$APK"
-            rm -f "$RUNNER_TEMP/release.keystore"
             "$BT/apksigner" verify --print-certs "$OUT" | head -3
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::APK assinado com a chave de debug (build de teste ou secrets não configurados)."
+            echo "::warning::Sem keystore no environment release: APK assinado com a chave de debug."
             cp "$APK" "$OUT"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
-          ls -lh ../dist
+          ls -lh dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -243,15 +304,8 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
-      # AAB para a Google Play: só em release completo e com a chave oficial (a Play exige a mesma chave sempre).
-      # A compilação roda sem acesso aos secrets; a chave só entra no passo de assinatura.
-      - name: Compilar AAB (Google Play)
-        if: needs.version.outputs.mode == 'full'
-        working-directory: app/android
-        run: ./gradlew bundleRelease --no-daemon
-
+      # AAB para a Google Play: só com a chave oficial (a Play exige a mesma chave sempre).
       - name: Assinar AAB (Google Play)
-        if: needs.version.outputs.mode == 'full'
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -265,7 +319,7 @@ jobs:
             echo "::warning::Sem keystore oficial: AAB não gerado."
             exit 0
           fi
-          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          AAB=build-out/app-release.aab
           OUT="$GITHUB_WORKSPACE/play/AgentRelay-${VERSION}.aab"
           mkdir -p "$GITHUB_WORKSPACE/play"
           KS="$RUNNER_TEMP/release.keystore"
@@ -287,7 +341,6 @@ jobs:
 
       # Fica só como artifact do run (não vai para o GitHub Release): é para enviar à Play.
       - uses: actions/upload-artifact@v4
-        if: needs.version.outputs.mode == 'full'
         with:
           name: play-aab
           path: play/*.aab
@@ -472,17 +525,22 @@ jobs:
 
   release:
     # Só em release completo (tag v*, mudança de versão na main ou manual "completo").
-    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.cli.result == 'success' && needs.reserve-tag.result != 'failure' }}
-    needs: [version, android, cli, npm, reserve-tag]
+    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.sign.result == 'success' && needs.cli.result == 'success' && needs.reserve-tag.result != 'failure' }}
+    needs: [version, sign, cli, npm, reserve-tag]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      # Só o APK final e o CLI (o build sem assinatura e o AAB ficam de fora).
       - uses: actions/download-artifact@v4
         with:
+          name: apk
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli
+          path: dist
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -492,7 +550,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
-          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_KEY: ${{ needs.sign.outputs.signed == 'true' }}
           # Se o job npm falhou antes de comparar com o registro, o .tgz não é confiável: trata como divergente.
           CLI_MISMATCH: ${{ (needs.npm.result == 'failure' || needs.npm.outputs.cli_mismatch == 'true') && 'true' || '' }}
         run: |
