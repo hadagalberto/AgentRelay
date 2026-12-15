@@ -110,12 +110,15 @@ Baixe o APK da [última release](https://github.com/hadagalberto/AgentRelay/rele
 | `agentrelay accounts` | Lista as contas e o status do login |
 | `agentrelay account add [nome] [--dir pasta] [--default]` | Adiciona uma conta (`--default` usa `~/.claude`) |
 | `agentrelay account remove <id>` | Remove a conta do AgentRelay (o perfil do Claude é mantido) |
+| `agentrelay account sources [id] [origens]` | Mostra qual app gravou cada sessão, ou atribui origens (`cli`, `claude-desktop`, `claude-vscode`) a uma conta |
 | `agentrelay login <id>` | Faz login numa conta (abre o navegador) |
 | `agentrelay project add <pasta>` / `remove <pasta>` | Gerencia os atalhos de pasta do app |
 | `agentrelay --config <arquivo>` | Usa outro arquivo de configuração |
 | `agentrelay --version` / `--help` | Versão e ajuda |
 
 Contas novas ficam em `~/.claude-<id>`. Se você já usa uma segunda conta com `CLAUDE_CONFIG_DIR`, o setup encontra a pasta, ou você aponta com `agentrelay account add "Trabalho" --dir <pasta>`.
+
+O Claude Desktop e o CLI gravam o histórico em `~/.claude/projects` mesmo logados em contas diferentes. Se uma conta roda no Desktop e outra no CLI, diga ao AgentRelay qual é qual: `agentrelay account sources pessoal claude-desktop`. Sessões abertas pelo app ficam sempre com a conta escolhida.
 
 ## Configuração
 
