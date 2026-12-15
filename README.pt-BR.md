@@ -1,9 +1,11 @@
 <div align="center">
 
+<h1>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="branding/logo-horizontal-claro.png">
   <img alt="AgentRelay" src="branding/logo-horizontal-escuro.png" width="360">
 </picture>
+</h1>
 
 **Controle pelo celular os agentes de código que rodam no seu computador, em várias contas ao mesmo tempo.**
 

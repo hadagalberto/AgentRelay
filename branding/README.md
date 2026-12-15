@@ -54,7 +54,7 @@ Controle seus agentes de IA de código pelo celular, em várias contas e PCs.
 O AgentRelay leva para o celular os agentes de programação que rodam no seu computador.
 
 • Todas as sessões num lugar só: várias contas e vários PCs na mesma lista.
-• Aprove ou negue comandos e edições de onde estiver, com notificação na hora.
+• Aprove ou negue comandos e edições de onde estiver, com aviso no celular enquanto o app está aberto ou em segundo plano recente.
 • Acompanhe cada passo: arquivos editados, comandos, testes e custo da sessão.
 • Siga ao vivo sessões abertas no terminal ou no app de desktop e assuma quando quiser.
 • Mande novas tarefas para qualquer projeto do PC.
