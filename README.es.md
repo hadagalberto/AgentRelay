@@ -143,7 +143,7 @@ Sin Tailscale, la app funciona en la misma red Wi-Fi con la IP local del ordenad
 ## Seguridad
 
 - El token de `config.json` da control total de tus sesiones, y las sesiones pueden ejecutar comandos en tu ordenador. Mantén `~/.agentrelay/config.json` en privado. En macOS/Linux se escribe con permisos `0600`; en Windows el acceso sigue la ACL de la carpeta, que por defecto es tu perfil de usuario.
-- En la red local sin Tailscale, la app se conecta por `ws://` simple: el token y el tráfico de la sesión **no van cifrados**. Úsalo solo en redes de confianza. Tailscale lo cifra todo; para usar solo la ruta HTTPS, define también `"host": "127.0.0.1"` y la ruta directa por la LAN queda cerrada.
+- En la red local sin Tailscale, la app se conecta por `ws://` simple: el token y el tráfico de la sesión **no van cifrados**. Úsalo solo en redes de confianza. Tailscale cifra sus propias rutas, pero el código QR también incluye la dirección de la LAN y la app recurre a ella cuando la tailnet no responde, enviando el token en la URL. Para permitir solo la ruta HTTPS de `tailscale serve`, define `"host": "127.0.0.1"` y la ruta directa por la LAN queda cerrada.
 - Prefiere Tailscale a exponer el puerto en internet. Para revocar el acceso, ejecuta `agentrelay pair --rotate` y vuelve a emparejar.
 - El modo `bypassPermissions` permite que el agente actúe sin pedir aprobación. Úsalo solo en carpetas donde eso sea aceptable.
 - Informa de vulnerabilidades en privado mediante los [security advisories de GitHub](https://github.com/hadagalberto/AgentRelay/security/advisories/new), no en issues públicas.
