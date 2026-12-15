@@ -1,13 +1,16 @@
-import { router } from "expo-router";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useShallow } from "zustand/react/shallow";
 import { Button, Chip, SectionTitle } from "@/components/ui";
 import { PERMISSION_MODES, type DirListing, type PermissionMode, type SessionInfo } from "@/lib/protocol";
 import { conn, useStore } from "@/lib/store";
-import { colors } from "@/lib/theme";
+import { makeStyles, mono, useColors } from "@/lib/theme";
 
 export default function NewSession() {
+  const styles = useStyles();
+  const colors = useColors();
   const { hosts, hostState } = useStore(useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState })));
   const onlineHosts = hosts.filter((h) => hostState[h.id]?.conn === "online");
   const [hostId, setHostId] = useState(onlineHosts[0]?.id);
@@ -17,7 +20,8 @@ export default function NewSession() {
   // Se a conta escolhida sumiu (trocou de PC), usa a primeira disponível.
   const accountId = accounts.some((a) => a.id === pickedAccount) ? pickedAccount : accounts[0]?.id;
   const [cwd, setCwd] = useState(hs?.projects[0]?.path ?? "");
-  const [prompt, setPrompt] = useState("");
+  const params = useLocalSearchParams<{ prompt?: string }>();
+  const [prompt, setPrompt] = useState(params.prompt ?? "");
   const [mode, setMode] = useState<PermissionMode>("default");
   const [browse, setBrowse] = useState<DirListing | null>(null);
   const [browsing, setBrowsing] = useState(false);
@@ -94,12 +98,12 @@ export default function NewSession() {
           style={[styles.input, { flex: 1 }]}
           value={cwd}
           onChangeText={setCwd}
-          placeholder="Caminho no PC, ex.: E:\\repos\\meu-projeto"
-          placeholderTextColor={colors.muted}
+          placeholder={"Caminho no PC, ex.: E:\\repos\\meu-projeto"}
+          placeholderTextColor={colors.faint}
           autoCapitalize="none"
           autoCorrect={false}
         />
-        <Button title="Navegar" kind="secondary" small onPress={() => openDir(cwd || undefined)} />
+        <Button title="Navegar" icon="folder-open-outline" kind="secondary" small onPress={() => openDir(cwd || undefined)} />
       </View>
 
       {browse || browsing ? (
@@ -109,7 +113,7 @@ export default function NewSession() {
             <>
               <Text style={styles.path}>{browse.path}</Text>
               <View style={{ flexDirection: "row", gap: 8, marginBottom: 6 }}>
-                {browse.parent ? <Button title="⬆ Voltar" kind="secondary" small onPress={() => openDir(browse.parent!)} /> : null}
+                {browse.parent ? <Button title="Voltar" icon="arrow-up" kind="secondary" small onPress={() => openDir(browse.parent!)} /> : null}
                 <Button
                   title="Usar esta pasta"
                   small
@@ -122,7 +126,8 @@ export default function NewSession() {
               <ScrollView style={{ maxHeight: 260 }} nestedScrollEnabled>
                 {browse.dirs.map((d) => (
                   <Pressable key={d} onPress={() => openDir(browse.path, d)} style={styles.dir}>
-                    <Text style={styles.dirText}>📁 {d}</Text>
+                    <Ionicons name="folder-outline" size={17} color={colors.muted} />
+                    <Text style={styles.dirText}>{d}</Text>
                   </Pressable>
                 ))}
                 {!browse.dirs.length ? <Text style={styles.muted}>Sem subpastas</Text> : null}
@@ -146,16 +151,16 @@ export default function NewSession() {
         value={prompt}
         onChangeText={setPrompt}
         placeholder="O que o agente deve fazer? (opcional)"
-        placeholderTextColor={colors.muted}
+        placeholderTextColor={colors.faint}
         multiline
       />
 
-      <Button title="Iniciar sessão" onPress={create} loading={creating} disabled={!accountId || !cwd.trim()} style={{ marginTop: 20 }} />
+      <Button title="Iniciar sessão" icon="play" onPress={create} loading={creating} disabled={!accountId || !cwd.trim()} style={{ marginTop: 20 }} />
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   muted: { color: colors.muted, fontSize: 13 },
@@ -163,13 +168,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderColor: colors.border,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 13,
     color: colors.text,
     fontSize: 15,
   },
   browser: { backgroundColor: colors.card, borderRadius: 10, padding: 10, marginTop: 8, borderWidth: 1, borderColor: colors.border },
-  path: { color: colors.text, fontFamily: "monospace", fontSize: 12, marginBottom: 6 },
-  dir: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  path: { color: colors.text, fontFamily: mono, fontSize: 12, marginBottom: 6 },
+  dir: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
   dirText: { color: colors.text, fontSize: 14 },
-});
+}));

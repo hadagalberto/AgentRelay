@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 import { setupNotifications } from "@/lib/notify";
 import { reconnectAll, useStore } from "@/lib/store";
-import { colors } from "@/lib/theme";
+import { loadThemePref, useColors } from "@/lib/theme";
 
 function openFromNotification(resp: Notifications.NotificationResponse | null) {
   const key = resp?.notification.request.content.data?.key;
@@ -17,9 +17,11 @@ function openFromNotification(resp: Notifications.NotificationResponse | null) {
 
 export default function RootLayout() {
   const init = useStore((s) => s.init);
+  const colors = useColors();
 
   useEffect(() => {
     init();
+    loadThemePref();
     setupNotifications().catch(() => undefined);
 
     const appState = AppState.addEventListener("change", (st) => {
@@ -41,22 +43,21 @@ export default function RootLayout() {
 
   return (
     <>
-      <StatusBar style="light" />
+      <StatusBar style={colors.scheme === "dark" ? "light" : "dark"} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: colors.bg },
           headerTintColor: colors.text,
-          headerTitleStyle: { fontWeight: "700" },
+          headerTitleStyle: { fontWeight: "600" },
+          headerShadowVisible: false,
           contentStyle: { backgroundColor: colors.bg },
         }}
       >
-        <Stack.Screen name="index" options={{ title: "AgentRelay" }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="new" options={{ title: "Nova sessão", presentation: "modal" }} />
-        <Stack.Screen name="history" options={{ title: "Histórico" }} />
-        <Stack.Screen name="hosts" options={{ title: "PCs conectados" }} />
         <Stack.Screen name="pair" options={{ title: "Parear PC", presentation: "modal" }} />
         <Stack.Screen name="session/[hostId]/[sessionId]" options={{ title: "" }} />
-        <Stack.Screen name="transcript" options={{ title: "Sessão antiga" }} />
+        <Stack.Screen name="transcript" options={{ title: "Sessão do PC" }} />
       </Stack>
     </>
   );

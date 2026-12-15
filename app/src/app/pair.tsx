@@ -2,17 +2,19 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, ScrollView, Text, TextInput, View } from "react-native";
 import { Button, SectionTitle } from "@/components/ui";
 import { parsePairingLink } from "@/lib/hosts";
 import { useStore } from "@/lib/store";
-import { colors } from "@/lib/theme";
+import { makeStyles, useColors } from "@/lib/theme";
 
 /**
  * Pareia um PC. Abre também pelo link agentrelay://pair?... (QR lido pela
  * câmera do sistema), que chega aqui como parâmetros da rota.
  */
 export default function Pair() {
+  const styles = useStyles();
+  const colors = useColors();
   const params = useLocalSearchParams<{ token?: string; url?: string | string[]; name?: string }>();
   const addHost = useStore((s) => s.addHost);
   const [permission, requestPermission] = useCameraPermissions();
@@ -143,7 +145,7 @@ export default function Pair() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   p: { color: colors.text, fontSize: 14, lineHeight: 20, marginBottom: 8 },
   code: { fontFamily: "monospace", color: colors.accent },
@@ -158,4 +160,4 @@ const styles = StyleSheet.create({
   },
   scanFooter: { position: "absolute", bottom: 40, left: 16, right: 16, gap: 12 },
   scanText: { color: "#fff", textAlign: "center", fontSize: 15, textShadowColor: "#000", textShadowRadius: 4 },
-});
+}));

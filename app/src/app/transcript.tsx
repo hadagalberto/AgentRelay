@@ -1,18 +1,20 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { EventItem } from "@/components/EventItem";
-import { Button } from "@/components/ui";
+import { Timeline } from "@/components/Timeline";
+import { Button, PulseDot } from "@/components/ui";
 import type { ChatEvent, SessionInfo } from "@/lib/protocol";
 import { conn, ConnectionError, useStore } from "@/lib/store";
-import { colors } from "@/lib/theme";
+import { makeStyles, useColors } from "@/lib/theme";
 
 /**
  * Mostra uma sessão do histórico do PC. Se ela ainda está aberta no terminal ou no Desktop,
  * acompanha ao vivo (só leitura) e permite assumi-la pelo celular.
  */
 export default function Transcript() {
+  const styles = useStyles();
+  const colors = useColors();
   const { hostId, accountId, nativeId, cwd, title } = useLocalSearchParams<{
     hostId: string;
     accountId: string;
@@ -72,13 +74,6 @@ export default function Transcript() {
     };
   }, [hostId, accountId, nativeId]);
 
-  const { items, results } = useMemo(() => {
-    const list = events ?? [];
-    const results = new Map<string, ChatEvent>();
-    for (const e of list) if (e.kind === "tool_result" && e.toolUseId) results.set(e.toolUseId, e);
-    return { items: list.filter((e) => e.kind !== "tool_result").reverse(), results };
-  }, [events]);
-
   const resume = async () => {
     if (!cwd) {
       Alert.alert("Pasta desconhecida", "Não sei em qual pasta esta sessão rodou.");
@@ -100,7 +95,7 @@ export default function Transcript() {
       <Stack.Screen options={{ title: title || "Sessão do PC" }} />
       {live && (
         <View style={styles.liveBar}>
-          <View style={[styles.dot, { backgroundColor: online ? colors.ok : colors.muted }]} />
+          <PulseDot color={online ? colors.ok : colors.muted} active={online} size={7} />
           <Text style={styles.liveText}>
             {online ? "Ao vivo: mostrando o que acontece nesta sessão no PC" : "PC desconectado, tentando reconectar…"}
           </Text>
@@ -112,13 +107,7 @@ export default function Transcript() {
           {!online ? <Text style={styles.note}>Esperando o PC conectar…</Text> : null}
         </View>
       ) : (
-        <FlatList
-          inverted
-          data={items}
-          keyExtractor={(e) => e.id}
-          renderItem={({ item }) => <EventItem ev={item} result={item.toolUseId ? results.get(item.toolUseId) : undefined} />}
-          contentContainerStyle={{ padding: 12 }}
-        />
+        <Timeline events={events} />
       )}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
         <Text style={styles.note}>
@@ -131,7 +120,7 @@ export default function Transcript() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   footer: { padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card },
   note: { color: colors.muted, fontSize: 12 },
@@ -145,6 +134,5 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
     backgroundColor: colors.card,
   },
-  dot: { width: 8, height: 8, borderRadius: 4 },
   liveText: { color: colors.muted, fontSize: 12 },
-});
+}));
