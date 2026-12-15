@@ -1,6 +1,11 @@
 <div align="center">
 
-# AgentRelay
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="branding/logo-horizontal-claro.png">
+  <img alt="AgentRelay" src="branding/logo-horizontal-escuro.png" width="360">
+</picture>
+</h1>
 
 **Control the coding agents running on your computer from your phone, across multiple accounts at once.**
 
@@ -110,12 +115,15 @@ Download the APK from the [latest release](https://github.com/hadagalberto/Agent
 | `agentrelay accounts` | Lists accounts and their sign-in status |
 | `agentrelay account add [name] [--dir path] [--default]` | Adds an account (`--default` uses `~/.claude`) |
 | `agentrelay account remove <id>` | Removes an account from AgentRelay (keeps its Claude profile) |
+| `agentrelay account sources [id] [origins]` | Shows which app wrote each session, or assigns origins (`cli`, `claude-desktop`, `claude-vscode`) to an account |
 | `agentrelay login <id>` | Signs in to an account (opens the browser) |
 | `agentrelay project add <folder>` / `remove <folder>` | Manages folder shortcuts shown in the app |
 | `agentrelay --config <file>` | Uses another config file |
 | `agentrelay --version` / `--help` | Version and help |
 
 New accounts live in `~/.claude-<id>`. If you already run a second account with `CLAUDE_CONFIG_DIR`, setup finds it, or you can point to it with `agentrelay account add "Work" --dir <folder>`.
+
+Claude Desktop and the CLI write history to `~/.claude/projects` even when logged into different accounts. If one account runs in Desktop and another in the CLI, tell AgentRelay which is which: `agentrelay account sources personal claude-desktop`. Sessions started from the app always keep the account you picked.
 
 ## Configuration
 
