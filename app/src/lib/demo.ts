@@ -41,12 +41,42 @@ class DemoBridge {
     this.seed();
   }
 
+  /** Sessões "ao vivo" acompanhadas por socket: de tempos em tempos chega um passo novo. */
+  private follows = new Map<DemoSocket, Map<string, ReturnType<typeof setInterval>>>();
+
+  private startFollow(sock: DemoSocket, accountId: string, nativeId: string) {
+    const key = `${accountId}\n${nativeId}`;
+    this.stopFollow(sock, key);
+    let n = 0;
+    const steps = [
+      "Rodando os testes de novo para confirmar…",
+      "Tudo certo por aqui. Ainda trabalhando no terminal do PC.",
+      "Ajustei mais um detalhe e sigo acompanhando.",
+    ];
+    const timer = setInterval(() => {
+      const event: ChatEvent = { id: `${nativeId}-live-${++n}`, ts: Date.now(), kind: "assistant", text: steps[(n - 1) % steps.length] };
+      sock.push({ type: "follow_event", accountId, nativeId, events: [event] });
+      if (n >= 6) this.stopFollow(sock, key);
+    }, 6000);
+    if (!this.follows.has(sock)) this.follows.set(sock, new Map());
+    this.follows.get(sock)!.set(key, timer);
+  }
+
+  private stopFollow(sock: DemoSocket, key: string) {
+    const timers = this.follows.get(sock);
+    const t = timers?.get(key);
+    if (t) clearInterval(t);
+    timers?.delete(key);
+  }
+
   attach(s: DemoSocket) {
     this.sockets.add(s);
     this.subs.set(s, new Set());
   }
 
   detach(s: DemoSocket) {
+    for (const t of this.follows.get(s)?.values() ?? []) clearInterval(t);
+    this.follows.delete(s);
     this.sockets.delete(s);
     this.subs.delete(s);
   }
@@ -133,8 +163,9 @@ class DemoBridge {
 
   private evSeq = 0;
 
-  private ev(s: DemoSession, e: Omit<ChatEvent, "id" | "ts">, ts = Date.now()) {
-    const event: ChatEvent = { id: String(++this.evSeq), ts, ...e };
+  private ev(s: DemoSession, e: Omit<ChatEvent, "id" | "ts"> & { id?: string; ts?: number }, ts = Date.now()) {
+    // O cursor do subscribe é numérico: o id gerado sempre vence o de um evento copiado.
+    const event: ChatEvent = { ...e, id: String(++this.evSeq), ts };
     s.events.push(event);
     if (e.kind === "assistant" && e.text) s.info.lastText = e.text;
     s.info.updatedAt = Math.max(s.info.updatedAt, ts);
@@ -171,8 +202,13 @@ class DemoBridge {
     const cost = 0.04 + Math.round(Math.random() * 8) / 100;
     s.info.costUsd = Math.round((s.info.costUsd + cost) * 100) / 100;
     this.ev(s, { kind: "result", text: "Concluído", costUsd: cost, durationMs: 6000 });
-    s.info.status = "idle";
+    this.setStatus(s, "idle");
     this.changed(s);
+  }
+
+  /** Estado da sessão: com pedido de permissão pendente ela continua esperando você. */
+  private setStatus(s: DemoSession, status: "running" | "idle") {
+    s.info.status = s.info.pendingPermissions.length ? "waiting_input" : status;
   }
 
   private later(s: DemoSession, ms: number, fn: () => void) {
@@ -198,7 +234,7 @@ class DemoBridge {
 
   /** Simula um turno do agente respondendo a um pedido. */
   private runTurn(s: DemoSession, prompt: string) {
-    s.info.status = "running";
+    this.setStatus(s, "running");
     s.info.lastText = "Pensando…";
     this.changed(s);
     const file = `${s.info.cwd}\\README.md`;
@@ -218,7 +254,7 @@ class DemoBridge {
   }
 
   private applyEdit(s: DemoSession, file: string) {
-    s.info.status = "running";
+    this.setStatus(s, "running");
     this.tool(s, "Edit", { file_path: file, old_string: "Projeto de exemplo.", new_string: "Projeto de exemplo, atualizado pelo agente." }, "Arquivo atualizado.");
     this.later(s, 1500, () => this.finishTurn(s, `Feito: atualizei o README.\n\n${DEMO_NOTE}`));
   }
@@ -258,6 +294,8 @@ class DemoBridge {
         const s = this.newSession(acc.id, String(m.cwd || PROJECTS[0].path), title, Date.now(), m.permissionMode || "default");
         if (type === "resume") {
           const past = HISTORY.find((h) => h.nativeId === m.nativeId);
+          // Mesma conversa, não uma cópia: some do Histórico enquanto estiver aberta no app.
+          s.info.nativeId = String(m.nativeId);
           for (const e of transcriptFor(m.nativeId)) this.ev(s, e, e.ts);
           if (past) s.info.title = past.title;
         }
@@ -281,7 +319,7 @@ class DemoBridge {
         const req = s.info.pendingPermissions.find((r) => r.requestId === m.requestId);
         if (!req) throw new Error("Pedido já respondido");
         s.info.pendingPermissions = s.info.pendingPermissions.filter((r) => r !== req);
-        s.info.status = "running";
+        this.setStatus(s, "running");
         this.changed(s);
         if (!m.allow) {
           this.ev(s, { kind: "system", text: m.message ? `Recusado: ${m.message}` : "Recusado pelo usuário" });
@@ -335,8 +373,10 @@ class DemoBridge {
       case "transcript":
         return transcriptFor(m.nativeId);
       case "follow":
+        this.startFollow(sock, String(m.accountId), String(m.nativeId));
         return { events: transcriptFor(m.nativeId) };
       case "unfollow":
+        this.stopFollow(sock, `${m.accountId}\n${m.nativeId}`);
         return true;
       case "list_dirs":
         return listDirs(m.path ? String(m.path) : undefined, m.child ? String(m.child) : undefined);

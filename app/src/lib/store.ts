@@ -63,7 +63,8 @@ export const useStore = create<Store>((set, get) => ({
 
   async addHost(data) {
     // Mesmo token = mesmo PC: atualiza os endereços em vez de duplicar.
-    const existing = get().hosts.find((h) => h.token === data.token);
+    // A demonstração tem identidade própria: um PC com o mesmo token não a substitui.
+    const existing = get().hosts.find((h) => h.token === data.token && isDemoUrl(h.urls[0]) === isDemoUrl(data.urls[0]));
     const host: Host = existing ? { ...existing, ...data } : { ...data, id: newHostId() };
     const hosts = existing ? get().hosts.map((h) => (h.id === host.id ? host : h)) : [...get().hosts, host];
     await saveHosts(hosts);

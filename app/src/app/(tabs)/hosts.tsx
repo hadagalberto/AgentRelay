@@ -26,8 +26,8 @@ const THEMES: { pref: ThemePref; label: string; icon: "moon" | "sunny" | "phone-
 export default function Hosts() {
   const styles = useStyles();
   const colors = useColors();
-  const { hosts, hostState, removeHost, addHost } = useStore(
-    useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, removeHost: s.removeHost, addHost: s.addHost })),
+  const { hosts, hostState, removeHost, addHost, ready } = useStore(
+    useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, removeHost: s.removeHost, addHost: s.addHost, ready: s.ready })),
   );
   const { pref, setPref } = useThemePref();
   const online = hosts.filter((h) => hostState[h.id]?.conn === "online").length;
@@ -41,7 +41,7 @@ export default function Hosts() {
         right={<IconButton name="qr-code-outline" label="Parear PC" onPress={() => router.push("/pair")} />}
       />
       <ScrollView contentContainerStyle={styles.content}>
-        {!hosts.length ? (
+        {ready && !hosts.length ? (
           <Empty icon="desktop-outline" title="Nenhum PC pareado" hint="Rode 'agentrelay' no PC e leia o QR code.">
             <Button title="Parear um PC" icon="qr-code-outline" onPress={() => router.push("/pair")} />
             <Button
