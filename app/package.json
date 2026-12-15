@@ -1,6 +1,6 @@
 {
   "name": "agentrelay-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",
