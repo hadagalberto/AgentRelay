@@ -266,15 +266,17 @@ export class ClaudeProvider implements AgentProvider {
   async followTranscript(
     account: AccountConfig,
     nativeId: string,
-    onEvents: (events: Omit<ChatEvent, "id" | "ts">[]) => void,
+    onEvents: (events: Omit<ChatEvent, "id" | "ts">[], reset: boolean) => void,
   ): Promise<TranscriptFollow> {
     const file = findTranscriptFile(claudeProfileDir(account), nativeId);
     if (!file) throw new Error("Não achei o arquivo desta sessão no PC");
-    const tail = new JsonlTail(file, (lines) => {
+    const tail = new JsonlTail(file, ({ lines, reset }) => {
       const evs = normalizeTranscriptLines(lines);
-      if (evs.length) onEvents(evs);
+      if (evs.length || reset) onEvents(evs, reset);
     });
     const initial = normalizeTranscriptLines(tail.readExisting());
+    // O timer consulta o arquivo de novo em seguida: o que for anexado entre a
+    // leitura acima e o início do timer chega na primeira consulta.
     tail.start();
     return { initial, stop: () => tail.stop() };
   }

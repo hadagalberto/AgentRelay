@@ -12,6 +12,9 @@ import type {
   SessionInfo,
 } from "./protocol";
 
+/** Falha de transporte (PC fora do ar, conexão caiu, sem resposta), não uma recusa do bridge. */
+export class ConnectionError extends Error {}
+
 export type ConnState = "connecting" | "online" | "offline" | "unauthorized";
 
 export interface HostState {
@@ -152,7 +155,7 @@ class HostConnection {
       if (done) return;
       done = true;
       clearTimeout(openTimeout);
-      for (const p of this.pending.values()) p.reject(new Error("Conexão perdida"));
+      for (const p of this.pending.values()) p.reject(new ConnectionError("Conexão perdida"));
       this.pending.clear();
       if (this.ws !== ws) return;
       try {
@@ -256,7 +259,7 @@ class HostConnection {
         break;
       }
       case "follow_event":
-        this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, false);
+        this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, !!m.reset);
         break;
       case "permission": {
         const key = sessionKey(hostId, m.session.id);
@@ -269,13 +272,13 @@ class HostConnection {
 
   call<T = any>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("PC desconectado"));
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new ConnectionError("PC desconectado"));
     const reqId = String(++this.seq);
     return new Promise<T>((resolve, reject) => {
       this.pending.set(reqId, { resolve, reject });
       ws.send(JSON.stringify({ type, reqId, ...payload }));
       setTimeout(() => {
-        if (this.pending.delete(reqId)) reject(new Error("Tempo esgotado"));
+        if (this.pending.delete(reqId)) reject(new ConnectionError("Tempo esgotado"));
       }, 60000);
     });
   }
@@ -300,7 +303,15 @@ class HostConnection {
    */
   async follow(accountId: string, nativeId: string, cb: FollowCallback) {
     this.follows.set(followKey(accountId, nativeId), cb);
-    await this.startFollow(accountId, nativeId, cb);
+    try {
+      await this.startFollow(accountId, nativeId, cb);
+    } catch (e) {
+      // Sem conexão: fica registrado e recomeça sozinho quando o PC voltar.
+      // Recusa do bridge (versão antiga, provider sem suporte): quem chamou decide.
+      if (e instanceof ConnectionError) return;
+      this.follows.delete(followKey(accountId, nativeId));
+      throw e;
+    }
   }
 
   unfollow(accountId: string, nativeId: string) {

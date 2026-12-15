@@ -54,7 +54,7 @@ export default function Transcript() {
         });
       } catch {
         // Bridge antigo (sem "follow") ou provider sem suporte: carrega uma vez, sem ao vivo.
-        c.unfollow(accountId, nativeId);
+        // (Sem conexão o follow não falha: fica registrado e recomeça quando o PC voltar.)
         if (!alive) return;
         const evs = await c.call<ChatEvent[]>("transcript", { accountId, nativeId });
         if (alive) setEvents(evs);
@@ -101,7 +101,10 @@ export default function Transcript() {
         </View>
       )}
       {events === null ? (
-        <ActivityIndicator color={colors.muted} style={{ marginTop: 32 }} />
+        <View style={{ marginTop: 32, alignItems: "center", gap: 8 }}>
+          <ActivityIndicator color={colors.muted} />
+          {!online ? <Text style={styles.note}>Esperando o PC conectar…</Text> : null}
+        </View>
       ) : (
         <FlatList
           inverted
