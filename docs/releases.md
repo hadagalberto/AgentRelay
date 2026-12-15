@@ -6,6 +6,7 @@ O workflow [`release.yml`](../.github/workflows/release.yml) compila o **APK And
 | - | - |
 | Pull request que mexe em `app/`, `bridge/` ou `scripts/` | Gera o APK e o `.tgz` do CLI como *artifacts* do run (aba Actions) |
 | Push de uma tag `v*` | Gera tudo e cria um **GitHub Release** com o APK e o `.tgz`; publica o CLI no npm via Trusted Publishing |
+| Push de uma tag `cli-v*` (ex.: `cli-v0.1.0`) | Só publica o CLI no npm, sem compilar o APK nem criar Release |
 | Manual (Actions > Build e release > Run workflow) | Gera os artifacts (APK com a chave de debug), sem publicar nada, mesmo se você escolher uma tag |
 
 ## Publicar uma versão
@@ -51,7 +52,7 @@ O npm só deixa cadastrar o Trusted Publisher num pacote que já existe. Por iss
 
 3. Opcional, mas recomendado: na mesma página, em **Publishing access**, marque *Require two-factor authentication and disallow tokens*. O Trusted Publishing continua funcionando.
 
-Da próxima tag em diante a publicação é automática. O passo do npm não bloqueia o Release: depois de cada tag, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @hadagalberto.junior/agentrelay version`. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
+Da próxima tag em diante a publicação é automática. Numa tag `v*` o npm é publicado num job próprio, logo que o CLI fica pronto, sem esperar o APK. O passo do npm não bloqueia o Release: depois de cada tag, confira o resultado do passo "Publicar no npm" no Actions e a versão em `npm view @hadagalberto.junior/agentrelay version`. Se nenhuma tag publicar em até 2 dias depois do cadastro, a configuração expira; aí é só cadastrar de novo.
 
 Alternativa: se existir o secret `NPM_TOKEN`, o workflow usa esse token (serve para a primeira publicação sem passar pelo PC). Apague-o depois de cadastrar o Trusted Publisher.
 
