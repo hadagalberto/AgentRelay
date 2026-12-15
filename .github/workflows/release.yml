@@ -238,6 +238,43 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+      # AAB para a Google Play: só em release completo e com a chave oficial (a Play exige a mesma chave sempre).
+      - name: Compilar e assinar AAB (Google Play)
+        if: needs.version.outputs.mode == 'full'
+        working-directory: app/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::Sem keystore oficial: AAB não gerado."
+            exit 0
+          fi
+          ./gradlew bundleRelease --no-daemon
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          OUT="$GITHUB_WORKSPACE/play/AgentRelay-${VERSION}.aab"
+          mkdir -p "$GITHUB_WORKSPACE/play"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          # Tira a assinatura de debug do Gradle antes de assinar com a chave oficial.
+          zip -q -d "$AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' 'META-INF/*.MF' || true
+          jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore "$RUNNER_TEMP/release.keystore" -storepass:env KS_PASS -keypass:env KEY_PASS \
+            -signedjar "$OUT" "$AAB" "$KEY_ALIAS"
+          rm -f "$RUNNER_TEMP/release.keystore"
+          jarsigner -verify "$OUT" | tail -1
+          ls -lh "$GITHUB_WORKSPACE/play"
+
+      # Fica só como artifact do run (não vai para o GitHub Release): é para enviar à Play.
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.mode == 'full'
+        with:
+          name: play-aab
+          path: play/*.aab
+          if-no-files-found: ignore
+
   cli:
     needs: version
     if: needs.version.outputs.mode != 'none'
@@ -441,6 +478,8 @@ jobs:
           # Se o job npm falhou antes de comparar com o registro, o .tgz não é confiável: trata como divergente.
           CLI_MISMATCH: ${{ (needs.npm.result == 'failure' || needs.npm.outputs.cli_mismatch == 'true') && 'true' || '' }}
         run: |
+          # O AAB é só para a Play; não entra no Release público.
+          rm -f dist/*.aab
           TGZ="$(ls dist/*.tgz)"
           if [ "$CLI_MISMATCH" = true ]; then
             echo "::warning::O .tgz difere do que está no npm; o Release sai sem o CLI."
