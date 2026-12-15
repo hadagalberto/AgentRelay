@@ -8,6 +8,7 @@
 //      comparada com `sources` de cada conta;
 //   3. a conta dona da pasta (a primeira, se houver mais de uma).
 
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { AccountConfig } from "./types.js";
@@ -46,8 +47,9 @@ export class OwnerStore {
     this.dirty = true;
     try {
       mkdirSync(dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map), null, 2), { mode: 0o600 });
+      // Temporário com nome único e flag "wx": nunca sobrescreve um arquivo que já exista.
+      const tmp = `${this.file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map), null, 2), { mode: 0o600, flag: "wx" });
       renameSync(tmp, this.file);
       this.dirty = false;
     } catch {

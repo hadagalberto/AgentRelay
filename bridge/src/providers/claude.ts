@@ -7,7 +7,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { constants as fsConstants, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { JsonlTail } from "./tail.js";
@@ -78,12 +78,12 @@ export function importTranscript(fromDir: string, toDir: string, nativeId: strin
   const dest = join(toDir, "projects", basename(dirname(src)), `${nativeId}.jsonl`);
   // Cópia já existente e em dia: mantém. Se a original mudou depois (a sessão continuou na
   // outra conta), atualiza a cópia para retomar do ponto certo.
-  if (existsSync(dest) && statSync(dest).mtimeMs >= statSync(src).mtimeMs) return true;
+  if (existsSync(dest) && Math.floor(statSync(dest).mtimeMs) >= Math.floor(statSync(src).mtimeMs)) return true;
   mkdirSync(dirname(dest), { recursive: true });
   // Copia para um temporário e renomeia: uma interrupção nunca deixa um .jsonl parcial no destino.
-  const tmp = `${dest}.${process.pid}.tmp`;
+  const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
   try {
-    copyFileSync(src, tmp);
+    copyFileSync(src, tmp, fsConstants.COPYFILE_EXCL);
     renameSync(tmp, dest);
   } catch (e) {
     rmSync(tmp, { force: true });
