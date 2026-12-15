@@ -14,11 +14,14 @@ export const BANNER_UNIT_ID = __DEV__ ? TestIds.ADAPTIVE_BANNER : "ca-app-pub-72
 const SUPPORTED = Platform.OS === "android";
 
 let started: Promise<void> | undefined;
+/** Muda a cada revisão de consentimento: uma inicialização antiga não pode mais ligar o banner. */
+let consentEpoch = 0;
 
 /** Pode ser chamada de novo (ex.: app voltou ao primeiro plano): só refaz o trabalho se ainda não ficou pronto. */
 export function initAds(): Promise<void> {
   if (!SUPPORTED || useAds.getState().ready) return Promise.resolve();
   started ??= (async () => {
+    const epoch = consentEpoch;
     try {
       await AdsConsent.gatherConsent();
     } catch {
@@ -31,7 +34,7 @@ export function initAds(): Promise<void> {
       });
       if (!info.canRequestAds) return;
       await mobileAds().initialize();
-      useAds.setState({ ready: true });
+      if (epoch === consentEpoch) useAds.setState({ ready: true });
     } catch {
       // Anúncio nunca pode derrubar o app.
     } finally {
@@ -44,14 +47,16 @@ export function initAds(): Promise<void> {
 /** Deixa o usuário rever ou mudar o consentimento (exigido quando o UMP diz que é necessário). */
 export async function showAdPrivacyOptions(): Promise<void> {
   if (!SUPPORTED) return;
+  const epoch = ++consentEpoch;
   try {
     await AdsConsent.showPrivacyOptionsForm();
     const info = await AdsConsent.getConsentInfo();
-    // Se o usuário retirou o consentimento, o banner some na hora.
+    // Se a nova escolha não permite mais pedir anúncios, o banner some na hora. Recusar só a
+    // personalização mantém canRequestAds=true: aí o SDK passa a servir anúncios não personalizados.
     if (!info.canRequestAds) return useAds.setState({ ready: false });
     if (!useAds.getState().ready) {
       await mobileAds().initialize();
-      useAds.setState({ ready: true });
+      if (epoch === consentEpoch) useAds.setState({ ready: true });
     }
   } catch {
     /* formulário indisponível */
