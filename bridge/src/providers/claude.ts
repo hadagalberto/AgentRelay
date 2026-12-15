@@ -7,7 +7,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { JsonlTail } from "./tail.js";
@@ -76,7 +76,9 @@ export function importTranscript(fromDir: string, toDir: string, nativeId: strin
   const src = findTranscriptFile(fromDir, nativeId);
   if (!src) return false;
   const dest = join(toDir, "projects", basename(dirname(src)), `${nativeId}.jsonl`);
-  if (existsSync(dest)) return true;
+  // Cópia já existente e em dia: mantém. Se a original mudou depois (a sessão continuou na
+  // outra conta), atualiza a cópia para retomar do ponto certo.
+  if (existsSync(dest) && statSync(dest).mtimeMs >= statSync(src).mtimeMs) return true;
   mkdirSync(dirname(dest), { recursive: true });
   // Copia para um temporário e renomeia: uma interrupção nunca deixa um .jsonl parcial no destino.
   const tmp = `${dest}.${process.pid}.tmp`;

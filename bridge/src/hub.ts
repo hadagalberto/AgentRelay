@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { CONFIG_PATH, type BridgeConfig } from "./config.js";
+import { join } from "node:path";
+import { CONFIG_PATH, DATA_DIR, type BridgeConfig } from "./config.js";
 import { OwnerStore, resolveOwner, sameProfileDir } from "./owners.js";
 import { claudeProfileDir, findTranscriptFile, importTranscript } from "./providers/claude.js";
 import type {
@@ -44,18 +44,24 @@ export interface HubEvents {
   permission: (req: PermissionRequest, info: SessionInfo) => void;
 }
 
+/** owners.json para o config padrão; `<config>.owners.json` para qualquer outro. */
+export function ownersPathFor(configPath: string) {
+  const def = join(DATA_DIR, "config.json");
+  if (sameProfileDir(configPath, def, process.platform === "win32" || process.platform === "darwin")) return join(DATA_DIR, "owners.json");
+  return configPath.replace(/\.json$/i, "") + ".owners.json";
+}
+
 export class Hub extends EventEmitter {
   private sessions = new Map<string, LiveSession>();
   private follows = new Map<string, Follow>();
   private seq = 0;
   /** Pasta onde cada sessão do histórico foi achada (pode não ser a da conta dona). */
-  private sessionDirs = new Map<string, string>();
 
   constructor(
     private cfg: BridgeConfig,
     private providers: Map<string, AgentProvider>,
-    // Ao lado do config em uso: configs diferentes (--config) não dividem o mesmo arquivo.
-    private owners = new OwnerStore(join(dirname(CONFIG_PATH), "owners.json")),
+    // Um arquivo por config: configs diferentes (--config) nunca dividem os vínculos.
+    private owners = new OwnerStore(ownersPathFor(CONFIG_PATH)),
   ) {
     super();
   }
@@ -140,7 +146,6 @@ export class Hub extends EventEmitter {
       const cur = newest.get(e.item.nativeId);
       if (!cur || e.item.updatedAt > cur.item.updatedAt) newest.set(e.item.nativeId, e);
     }
-    for (const [nid, e] of newest) this.sessionDirs.set(nid, e.dir);
     const fromOthers = await Promise.all(
       others.map((a) =>
         this.provider(a)
@@ -158,22 +163,27 @@ export class Hub extends EventEmitter {
   }
 
   /**
-   * A conta com a pasta onde a sessão está gravada. Para o Claude, a sessão pode estar
-   * na pasta de outra conta (histórico compartilhado); nos demais casos é a própria conta.
+   * A conta com a pasta onde a sessão está gravada. Para o Claude, a sessão pode estar em mais
+   * de uma pasta (histórico compartilhado, ou copiada ao assumir com outra conta): vale a cópia
+   * alterada por último, o mesmo critério do histórico.
    */
   private withSessionDir(a: AccountConfig, nativeId: string): AccountConfig {
     if (a.provider !== "claude") return a;
     const own = claudeProfileDir(a);
-    // A cópia na pasta da própria conta é a que recebe os eventos novos depois de retomar.
-    if (findTranscriptFile(own, nativeId)) return a;
-    let dir = this.sessionDirs.get(nativeId);
-    if (!dir) {
-      dir = this.cfg.accounts
-        .filter((x) => x.provider === "claude")
-        .map(claudeProfileDir)
-        .find((d) => findTranscriptFile(d, nativeId));
+    let best: { dir: string; mtime: number } | undefined;
+    for (const dir of [own, ...this.cfg.accounts.filter((x) => x.provider === "claude").map(claudeProfileDir)]) {
+      const file = findTranscriptFile(dir, nativeId);
+      if (!file) continue;
+      let mtime = 0;
+      try {
+        mtime = statSync(file).mtimeMs;
+      } catch {
+        continue;
+      }
+      // Empate: fica a pasta da própria conta (a primeira da lista).
+      if (!best || mtime > best.mtime) best = { dir, mtime };
     }
-    return dir && !sameProfileDir(dir, own) ? { ...a, profileDir: dir } : a;
+    return best && !sameProfileDir(best.dir, own) ? { ...a, profileDir: best.dir } : a;
   }
 
   async transcript(accountId: string, nativeId: string) {
@@ -278,7 +288,6 @@ export class Hub extends EventEmitter {
           this.sessions.delete(id);
           throw new Error(`Não consegui copiar a sessão para a pasta da conta "${accountId}": ${(e as Error).message}`);
         }
-        this.sessionDirs.delete(params.resumeNativeId);
       }
       // A conta só vira dona quando o SDK confirmar a retomada (callback nativeId abaixo).
     }

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { DATA_DIR } from "./config.js";
+import { ownersPathFor } from "./hub.js";
 import { OwnerStore, resolveOwner, sameProfileDir } from "./owners.js";
 import { importTranscript, readTranscriptSource } from "./providers/claude.js";
 import type { AccountConfig } from "./types.js";
@@ -95,4 +97,31 @@ test("readTranscriptSource lê o entrypoint e importTranscript copia a sessão",
   importTranscript(shared, own, id);
   const copied = join(own, "projects", "-home-me-repo", `${id}.jsonl`);
   assert.equal(readFileSync(copied, "utf8"), readFileSync(file, "utf8"));
+});
+
+test("importTranscript atualiza a cópia quando a original mudou depois", async () => {
+  const id = "99999999-2222-3333-4444-555555555555";
+  const proj = join(shared, "projects", "-home-me-other");
+  mkdirSync(proj, { recursive: true });
+  const src = join(proj, `${id}.jsonl`);
+  writeFileSync(src, "a\n");
+  importTranscript(shared, own, id);
+  const dest = join(own, "projects", "-home-me-other", `${id}.jsonl`);
+  assert.equal(readFileSync(dest, "utf8"), "a\n");
+  // cópia em dia: não muda
+  writeFileSync(dest, "b\n");
+  importTranscript(shared, own, id);
+  assert.equal(readFileSync(dest, "utf8"), "b\n");
+  // original mais nova: substitui
+  const later = new Date(Date.now() + 60_000);
+  writeFileSync(src, "a\nc\n");
+  utimesSync(src, later, later);
+  importTranscript(shared, own, id);
+  assert.equal(readFileSync(dest, "utf8"), "a\nc\n");
+});
+
+test("ownersPathFor separa os vínculos de cada config", () => {
+  assert.equal(ownersPathFor(join(DATA_DIR, "config.json")), join(DATA_DIR, "owners.json"));
+  assert.equal(ownersPathFor("/x/a.json"), "/x/a.owners.json");
+  assert.notEqual(ownersPathFor("/x/a.json"), ownersPathFor("/x/b.json"));
 });

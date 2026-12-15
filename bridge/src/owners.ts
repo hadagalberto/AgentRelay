@@ -59,8 +59,9 @@ export function sameProfileDir(a: string, b: string, caseInsensitive = process.p
   const y = resolve(b);
   if (x === y) return true;
   try {
-    const sa = statSync(x);
-    const sb = statSync(y);
+    // bigint: no NTFS o identificador do arquivo pode passar de 2^53.
+    const sa = statSync(x, { bigint: true });
+    const sb = statSync(y, { bigint: true });
     return sa.dev === sb.dev && sa.ino === sb.ino;
   } catch {
     return caseInsensitive && x.toLowerCase() === y.toLowerCase();
