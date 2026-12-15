@@ -452,9 +452,19 @@ jobs:
               exit 1
             fi
             if [ "$CLI_MISMATCH" = true ]; then
-              # Tira do Release um .tgz antigo com a mesma versão, que já não bate com o npm.
-              gh release delete-asset "$TAG" "$(basename "$TGZ")" -y 2>/dev/null &&
-                echo "::warning::$(basename "$TGZ") removido do Release (diverge do npm)." || true
+              # Tira do Release um .tgz antigo com a mesma versão, que já não bate com o npm,
+              # e troca a instrução de instalação para o pacote do npm.
+              ASSET="$(basename "$TGZ")"
+              if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$ASSET"; then
+                if gh release delete-asset "$TAG" "$ASSET" -y; then
+                  echo "::warning::$ASSET removido do Release (diverge do npm)."
+                else
+                  echo "::error::Não deu para remover $ASSET do Release; remova à mão (diverge do npm)."
+                  CLEANUP_FAILED=true
+                fi
+              fi
+              gh release edit "$TAG" --notes-file notes.md ||
+                { echo "::error::Não deu para atualizar as notas do Release $TAG."; CLEANUP_FAILED=true; }
             fi
             if [ "$HAS_KEY" = true ]; then
               gh release upload "$TAG" dist/* --clobber
@@ -465,6 +475,8 @@ jobs:
             else
               echo "::warning::Keystore indisponível e CLI divergente do npm; nada a reenviar."
             fi
+            # A limpeza não impede o envio do APK, mas o job falha para não parecer concluída.
+            if [ "${CLEANUP_FAILED:-}" = true ]; then exit 1; fi
           else
             # Reserva a tag neste commit antes do Release (criação atômica). Se ela já existe,
             # só segue quando aponta para este commit; a tag nunca é movida.
