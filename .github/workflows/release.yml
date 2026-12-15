@@ -1,7 +1,7 @@
 # Builds e releases (runners padrão do GitHub são gratuitos em repositório público).
 #  - Pull request que mexe no app ou no bridge: gera o APK e o pacote do CLI como artifacts.
 #  - Tag v* (ex.: v0.2.0): gera tudo e publica um GitHub Release com o APK e o
-#    pacote do CLI; publica o CLI no npm se o secret NPM_TOKEN existir.
+#    pacote do CLI; publica o CLI no npm via Trusted Publishing (OIDC, sem token).
 #  - Manual: Actions > Build e release > Run workflow.
 #
 # Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
@@ -172,16 +172,24 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - name: Publicar no npm (se NPM_TOKEN existir)
+      - name: Publicar no npm (Trusted Publishing; NPM_TOKEN só como alternativa)
+        # Falha aqui não impede o GitHub Release com o APK.
+        continue-on-error: true
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::NPM_TOKEN não configurado; pulando a publicação no npm."
+          # Trusted Publishing (OIDC) precisa do npm 11.5.1 ou mais novo.
+          npm install -g npm@^11.5.1 >/dev/null
+          npm --version
+          # Com Trusted Publishing não há token. O NPM_TOKEN só é usado se existir
+          # (por exemplo, na primeira publicação, antes de o pacote existir no npm).
+          if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
+          TGZ="$(ls dist/agentrelay-*.tgz)"
+          if ! npm view agentrelay name >/dev/null 2>&1 && [ -z "$NPM_TOKEN" ]; then
+            echo "::notice::O pacote agentrelay ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
             exit 0
           fi
-          TGZ="$(ls dist/agentrelay-*.tgz)"
           PUBLISHED="$(npm view "agentrelay@${VERSION}" dist.integrity 2>/dev/null || true)"
           if [ -n "$PUBLISHED" ]; then
             LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
