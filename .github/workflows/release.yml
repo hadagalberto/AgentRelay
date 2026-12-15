@@ -47,7 +47,8 @@ permissions:
 concurrency:
   # PRs: um grupo por PR, e o run novo cancela o anterior. Demais eventos: um grupo por commit,
   # para nenhum run de publicação ser cancelado nem substituído na fila por outro push.
-  group: release-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  # Despachos também separam pelo modo pedido, para um "nenhum" não tomar o lugar de uma publicação na fila.
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}-${{ inputs.release || 'auto' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -253,10 +254,39 @@ jobs:
           path: dist/*.tgz
           if-no-files-found: error
 
+  reserve-tag:
+    # Release completo vindo da main (push ou despacho): reserva a tag v* neste commit antes de
+    # publicar qualquer coisa, para o npm não aceitar a versão de um run que o Release recusaria.
+    if: needs.version.outputs.mode == 'full' && !startsWith(github.ref, 'refs/tags/')
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Reservar a tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "Tag $TAG reservada em $GITHUB_SHA."
+            exit 0
+          fi
+          if ! TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)"; then
+            echo "::error::Não deu para criar nem consultar a tag $TAG."
+            exit 1
+          fi
+          if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::A tag $TAG já existe em $TAG_SHA, não neste commit ($GITHUB_SHA). Nada será publicado."
+            exit 1
+          fi
+          echo "A tag $TAG já aponta para este commit."
+
   npm:
     # Publica o CLI assim que ele fica pronto, sem esperar o APK. Uma falha aqui não impede o Release.
-    if: needs.version.outputs.mode == 'cli' || needs.version.outputs.mode == 'full'
-    needs: [version, cli]
+    # Em release completo da main, só publica depois de a tag v* estar reservada neste commit.
+    if: ${{ !cancelled() && needs.cli.result == 'success' && (needs.version.outputs.mode == 'cli' || needs.version.outputs.mode == 'full') && needs.reserve-tag.result != 'failure' }}
+    needs: [version, cli, reserve-tag]
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
@@ -265,6 +295,7 @@ jobs:
     outputs:
       cli_mismatch: ${{ steps.npm.outputs.cli_mismatch }}
       on_npm: ${{ steps.npm.outputs.on_npm }}
+      published: ${{ steps.npm.outputs.published }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -325,7 +356,7 @@ jobs:
             fi
           fi
           if npm publish "$TGZ" --access public --provenance --tag "$TAG"; then
-            echo "on_npm=true" >> "$GITHUB_OUTPUT"
+            { echo "on_npm=true"; echo "published=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # A publicação falhou: se outro run publicou a mesma versão com outros bytes, o Release não anexa este .tgz.
@@ -346,7 +377,8 @@ jobs:
 
   cli-tag:
     # Separado do npm para a permissão de escrita no repositório não ficar no job que publica.
-    if: ${{ !cancelled() && needs.version.outputs.create_tag == 'true' && needs.npm.outputs.on_npm == 'true' }}
+    # Só quando este run publicou: uma versão que já estava no npm pode ter saído de outro commit.
+    if: ${{ !cancelled() && needs.version.outputs.create_tag == 'true' && needs.npm.outputs.published == 'true' }}
     needs: [version, npm]
     runs-on: ubuntu-latest
     permissions:
@@ -370,8 +402,8 @@ jobs:
 
   release:
     # Só em release completo (tag v*, mudança de versão na main ou manual "completo").
-    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.cli.result == 'success' }}
-    needs: [version, android, cli, npm]
+    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.cli.result == 'success' && needs.reserve-tag.result != 'failure' }}
+    needs: [version, android, cli, npm, reserve-tag]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -418,6 +450,11 @@ jobs:
             if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
               echo "::error::O Release $TAG é do commit $TAG_SHA, não deste ($GITHUB_SHA). Nada foi enviado."
               exit 1
+            fi
+            if [ "$CLI_MISMATCH" = true ]; then
+              # Tira do Release um .tgz antigo com a mesma versão, que já não bate com o npm.
+              gh release delete-asset "$TAG" "$(basename "$TGZ")" -y 2>/dev/null &&
+                echo "::warning::$(basename "$TGZ") removido do Release (diverge do npm)." || true
             fi
             if [ "$HAS_KEY" = true ]; then
               gh release upload "$TAG" dist/* --clobber
