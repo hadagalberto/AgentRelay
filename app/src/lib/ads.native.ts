@@ -38,7 +38,9 @@ export async function showAdPrivacyOptions(): Promise<void> {
   try {
     await AdsConsent.showPrivacyOptionsForm();
     const info = await AdsConsent.getConsentInfo();
-    if (info.canRequestAds && !useAds.getState().ready) {
+    // Se o usuário retirou o consentimento, o banner some na hora.
+    if (!info.canRequestAds) return useAds.setState({ ready: false });
+    if (!useAds.getState().ready) {
       await mobileAds().initialize();
       useAds.setState({ ready: true });
     }
