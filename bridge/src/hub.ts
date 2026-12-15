@@ -54,6 +54,26 @@ export function ownersPathFor(configPath: string) {
   return `${configPath}.owners`;
 }
 
+/**
+ * Pasta com a cópia da sessão alterada por último. Mesmas regras do histórico: pastas na
+ * ordem dada, milissegundos inteiros (como o lastModified do SDK) e, no empate, a primeira.
+ */
+export function newestCopyDir(dirs: string[], nativeId: string): string | undefined {
+  let best: { dir: string; mtime: number } | undefined;
+  for (const dir of dirs) {
+    const file = findTranscriptFile(dir, nativeId);
+    if (!file) continue;
+    let mtime: number;
+    try {
+      mtime = Math.floor(statSync(file).mtimeMs);
+    } catch {
+      continue;
+    }
+    if (!best || mtime > best.mtime) best = { dir, mtime };
+  }
+  return best?.dir;
+}
+
 export class Hub extends EventEmitter {
   private sessions = new Map<string, LiveSession>();
   private follows = new Map<string, Follow>();
@@ -180,21 +200,8 @@ export class Hub extends EventEmitter {
   private withSessionDir(a: AccountConfig, nativeId: string): AccountConfig {
     if (a.provider !== "claude") return a;
     const own = claudeProfileDir(a);
-    let best: { dir: string; mtime: number } | undefined;
-    // Mesmas regras do histórico: pastas na ordem do config, milissegundos inteiros (como o
-    // lastModified do SDK) e, no empate, fica a primeira pasta.
-    for (const dir of this.claudeDirs()) {
-      const file = findTranscriptFile(dir, nativeId);
-      if (!file) continue;
-      let mtime = 0;
-      try {
-        mtime = Math.floor(statSync(file).mtimeMs);
-      } catch {
-        continue;
-      }
-      if (!best || mtime > best.mtime) best = { dir, mtime };
-    }
-    return best && !sameProfileDir(best.dir, own) ? { ...a, profileDir: best.dir } : a;
+    const best = newestCopyDir(this.claudeDirs(), nativeId);
+    return best && !sameProfileDir(best, own) ? { ...a, profileDir: best } : a;
   }
 
   async transcript(accountId: string, nativeId: string) {

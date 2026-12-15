@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { DATA_DIR } from "./config.js";
-import { ownersPathFor } from "./hub.js";
+import { newestCopyDir, ownersPathFor } from "./hub.js";
 import { OwnerStore, resolveOwner, sameProfileDir } from "./owners.js";
 import { importTranscript, readTranscriptSource } from "./providers/claude.js";
 import type { AccountConfig } from "./types.js";
@@ -127,4 +127,26 @@ test("ownersPathFor separa os vínculos de cada config", () => {
   assert.notEqual(ownersPathFor("/x/a.json"), ownersPathFor("/x/a"));
   // nunca aponta para outro config .json
   assert.ok(!ownersPathFor("/x/a.json").endsWith(".json"));
+});
+
+test("newestCopyDir: mais recente vence; empate ou diferença < 1 ms fica a primeira pasta", () => {
+  const id = "77777777-2222-3333-4444-555555555555";
+  const a = join(tmp, "nA");
+  const b = join(tmp, "nB");
+  for (const d of [a, b]) {
+    mkdirSync(join(d, "projects", "p"), { recursive: true });
+    writeFileSync(join(d, "projects", "p", `${id}.jsonl`), "x\n");
+  }
+  const fa = join(a, "projects", "p", `${id}.jsonl`);
+  const fb = join(b, "projects", "p", `${id}.jsonl`);
+  const t = 1_700_000_000; // segundos
+  utimesSync(fa, t, t);
+  utimesSync(fb, t, t);
+  assert.equal(newestCopyDir([a, b], id), a);
+  assert.equal(newestCopyDir([b, a], id), b);
+  utimesSync(fb, t + 0.0004, t + 0.0004); // 0,4 ms depois: mesmo ms inteiro
+  assert.equal(newestCopyDir([a, b], id), a);
+  utimesSync(fb, t + 5, t + 5);
+  assert.equal(newestCopyDir([a, b], id), b);
+  assert.equal(newestCopyDir([join(tmp, "nada")], id), undefined);
 });
