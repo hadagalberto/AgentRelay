@@ -194,7 +194,11 @@ class HostConnection {
         // Volta a acompanhar as sessões externas; a lista é recarregada inteira.
         for (const [key, cb] of this.follows) {
           const [accountId, nativeId] = splitFollowKey(key);
-          this.startFollow(accountId, nativeId, cb).catch((e) => cb.onError?.(e));
+          this.startFollow(accountId, nativeId, cb).catch((e) => {
+            // Recusa definitiva (arquivo sumiu, etc.): deixa de reassinar; falha de transporte fica.
+            if (!(e instanceof ConnectionError) && this.follows.get(key) === cb) this.follows.delete(key);
+            cb.onError?.(e);
+          });
         }
       } catch (e: any) {
         patchHost(this.host.id, () => ({ error: String(e?.message ?? e) }));
@@ -309,7 +313,9 @@ class HostConnection {
       // Sem conexão: fica registrado e recomeça sozinho quando o PC voltar.
       // Recusa do bridge (versão antiga, provider sem suporte): quem chamou decide.
       if (e instanceof ConnectionError) return;
-      this.follows.delete(followKey(accountId, nativeId));
+      // Uma recusa atrasada não pode apagar o registro de outra abertura da tela.
+      const key = followKey(accountId, nativeId);
+      if (this.follows.get(key) === cb) this.follows.delete(key);
       throw e;
     }
   }
