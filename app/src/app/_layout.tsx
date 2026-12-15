@@ -3,6 +3,7 @@ import { router, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { AppState } from "react-native";
+import { initAds } from "@/lib/ads";
 import { setupNotifications } from "@/lib/notify";
 import { reconnectAll, useStore } from "@/lib/store";
 import { loadThemePref, useColors } from "@/lib/theme";
@@ -23,6 +24,7 @@ export default function RootLayout() {
     init();
     loadThemePref();
     setupNotifications().catch(() => undefined);
+    initAds();
 
     const appState = AppState.addEventListener("change", (st) => {
       if (st === "active") reconnectAll();
