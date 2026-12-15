@@ -102,6 +102,8 @@ Sem configuração, o APK sai assinado com a chave de debug do template. A chave
 
    > Se esses secrets ainda estão em **Repository secrets** (configuração antiga), o release continua funcionando, mas qualquer job do repositório consegue lê-los. Recrie-os no environment `release` e apague os do repositório.
 
+   > Depois de apagar os secrets do repositório, um release a partir de uma tag que aponta para um commit anterior a essa mudança roda o workflow antigo, que não usa o environment, e sai com a chave de debug. Para publicar de novo uma versão antiga, suba a versão num commit novo da `main`.
+
 Guarde a keystore num lugar seguro: sem ela não dá para publicar atualizações com a mesma chave. Nunca faça commit dela.
 
 > Ao trocar da chave de debug para a sua, o Android não deixa atualizar por cima: desinstale a versão antiga uma vez.

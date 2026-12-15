@@ -165,8 +165,16 @@ function nextColor(cfg: BridgeConfig) {
  *  - Se o ID foi tomado nesse meio-tempo, escolhe outro (ou falha, se o ID foi pedido explicitamente).
  */
 // Dentro de updateConfig, erros são lançados (nunca process.exit), para o lock ser liberado.
-function persistAccount(acc: AccountConfig, opts: { explicitId?: boolean; dedupDir?: boolean } = {}): BridgeConfig {
+function persistAccount(
+  acc: AccountConfig,
+  opts: { explicitId?: boolean; dedupDir?: boolean; autoDir?: boolean } = {},
+): BridgeConfig {
   return updateConfig((f) => {
+    // Pasta gerada automaticamente (~/.claude-<id>) acompanha o ID final, escolhido aqui dentro do lock.
+    if (opts.autoDir && f.accounts.some((a) => a.id === acc.id)) {
+      acc.id = uniqueId(f, acc.id);
+      acc.profileDir = join(homedir(), `.claude-${acc.id}`);
+    }
     if (opts.dedupDir && f.accounts.some((a) => a.provider === acc.provider && sameDir(a.profileDir, acc.profileDir)))
       return false;
     if (f.accounts.some((a) => a.id === acc.id)) {
@@ -238,10 +246,10 @@ async function setup() {
     const id = uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
     const profileDir = join(homedir(), `.claude-${id}`);
     const acc: AccountConfig = { id, name, provider: "claude", profileDir, color: nextColor(cfg) };
-    const saved = persistAccount(acc, { dedupDir: true });
+    const saved = persistAccount(acc, { dedupDir: true, autoDir: true });
     cfg.accounts = saved.accounts;
     if (!saved.accounts.includes(acc)) {
-      console.log(c.yellow(`   ${profileDir} acabou de ser cadastrada por outro comando; pulei esta conta.`));
+      console.log(c.yellow(`   ${acc.profileDir} acabou de ser cadastrada por outro comando; pulei esta conta.`));
       continue;
     }
     closePrompt();
@@ -322,8 +330,9 @@ async function accountAdd() {
   const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
   const sources = parseSources(str("sources") ?? str("source"));
   if (sources?.length) acc.sources = sources;
-  persistAccount(acc, { explicitId: explicitId !== undefined });
-  console.log(c.green(`Conta "${name}" (${acc.id}) adicionada${profileDir ? ` usando ${profileDir}` : ""}.`));
+  const autoDir = !flags.default && !str("dir");
+  persistAccount(acc, { explicitId: explicitId !== undefined, autoDir: autoDir && explicitId === undefined });
+  console.log(c.green(`Conta "${name}" (${acc.id}) adicionada${acc.profileDir ? ` usando ${acc.profileDir}` : ""}.`));
   if (acc.provider === "claude" && !authStatus(acc).loggedIn) {
     const go = flags["no-login"] ? false : await confirm("Fazer login agora?", true);
     closePrompt();

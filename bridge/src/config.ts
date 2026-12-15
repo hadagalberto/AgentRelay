@@ -133,6 +133,8 @@ function writeConfigFile(cfg: BridgeConfig) {
 /** Idade a partir da qual um lock de outra máquina, ou sem dono legível, é tido como abandonado. */
 export const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
+/** Uma operação no config leva milissegundos; um lock local com o PID vivo há mais que isso é de outro programa. */
+const LOCK_LOCAL_MAX_MS = 10 * 60_000;
 /** O .break fica só alguns milissegundos; mais velho que isso, o recuperador morreu no meio. */
 const BREAK_STALE_MS = 10_000;
 
@@ -210,8 +212,10 @@ function snapshot(lock: string): (LockSnapshot & { mtimeMs: number }) | undefine
 
 function isReclaimable(s: { raw: string; mtimeMs: number }) {
   const owner = parseOwner(s.raw);
-  if (owner && owner.host === hostname()) return !pidAlive(owner.pid);
-  return Date.now() - s.mtimeMs > LOCK_STALE_MS;
+  const age = Date.now() - s.mtimeMs;
+  // Nesta máquina: dono morto, ou PID "vivo" há tempo demais (PID reaproveitado por outro programa).
+  if (owner && owner.host === hostname()) return !pidAlive(owner.pid) || age > LOCK_LOCAL_MAX_MS;
+  return age > LOCK_STALE_MS;
 }
 
 /** Tenta recuperar um lock abandonado. Nunca apaga um lock que não seja exatamente o observado. */
@@ -219,16 +223,18 @@ function reclaimIfStale(lock: string) {
   const seen = snapshot(lock);
   if (!seen || !isReclaimable(seen)) return;
 
+  // O .break segue a mesma regra de posse do lock principal (pid, máquina, nonce).
   const guard = lock + ".break";
-  try {
-    closeSync(openSync(guard, "wx", 0o600));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  const me: LockOwner = { pid: process.pid, host: hostname(), nonce: randomBytes(12).toString("hex") };
+  if (!tryCreateLock(guard, me)) {
     // Outro recuperador está agindo; só limpa o .break se ele morreu no meio.
-    try {
-      if (Date.now() - statSync(guard).mtimeMs > BREAK_STALE_MS) rmSync(guard, { force: true });
-    } catch {
-      /* sumiu */
+    const g = snapshot(guard);
+    if (!g) return;
+    const owner = parseOwner(g.raw);
+    const dead = owner && owner.host === hostname() ? !pidAlive(owner.pid) : Date.now() - g.mtimeMs > BREAK_STALE_MS;
+    if (dead) {
+      const again = snapshot(guard);
+      if (again && again.ino === g.ino && again.raw === g.raw) rmSync(guard, { force: true });
     }
     return;
   }
@@ -236,7 +242,7 @@ function reclaimIfStale(lock: string) {
     const now = snapshot(lock);
     if (now && now.ino === seen.ino && now.raw === seen.raw && isReclaimable(now)) rmSync(lock, { force: true });
   } finally {
-    rmSync(guard, { force: true });
+    if (ownsLock(guard, me)) rmSync(guard, { force: true });
   }
 }
 

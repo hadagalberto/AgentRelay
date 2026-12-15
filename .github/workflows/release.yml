@@ -244,7 +244,8 @@ jobs:
           name: android-unsigned
           path: build-out/*
           if-no-files-found: error
-          retention-days: 1
+          # Dá tempo para uma aprovação do environment ou para refazer só o job "sign".
+          retention-days: 7
 
   sign:
     # Único job com a keystore: environment "release" (só main e tags v*), só em release completo.
