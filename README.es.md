@@ -48,7 +48,7 @@ Las apps oficiales solo ven una cuenta a la vez. AgentRelay está pensado para q
 - **Chat completo.** Envía prompts, sigue las herramientas y sus resultados en tiempo real e interrumpe al agente.
 - **Aprobaciones en el móvil.** Cuando el agente quiere ejecutar un comando o editar un archivo, permites, deniegas o "permites siempre" desde una tarjeta. Las preguntas de opción múltiple y la aprobación de planes también funcionan.
 - **Modos de permisos y modelos.** Alterna entre `default`, `acceptEdits`, `plan`, `auto` y `bypassPermissions`, y cambia de modelo a mitad de sesión.
-- **Sesiones de la terminal y del escritorio en vivo.** Las sesiones abiertas en la terminal o en una app de escritorio aparecen en el Historial con la etiqueta **en vivo** si tuvieron actividad en los últimos 2 minutos. Ábrela para seguirla en tiempo real (solo lectura) o toca **Asumir** para continuarla desde el móvil.
+- **Sesiones de la terminal y del escritorio en vivo.** Las sesiones abiertas en la terminal o en una app de escritorio aparecen en el Historial con la etiqueta **en vivo** (**ao vivo** en la app, que por ahora está en portugués) si tuvieron actividad en los últimos 2 minutos. Ábrela para seguirla en tiempo real (solo lectura) o toca **Asumir** (**Assumir** en la app) para continuarla desde el móvil.
 - **Historial y reanudación.** Consulta las sesiones que ya están en disco para cada cuenta, incluidas las abiertas en la terminal o en una app de escritorio, lee la transcripción y continúalas desde el móvil.
 - **Tema oscuro y claro.** Aspecto limpio y nativo, oscuro por defecto, con tema claro o siguiendo el sistema.
 - **Windows, macOS y Linux.** El bridge se prueba en los tres en CI.
