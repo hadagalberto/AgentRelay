@@ -32,7 +32,8 @@ export function SessionRow({ item, onPress, showHost }: { item: SessionRef; onPr
   const st = statusInfo(colors)[s.status];
   const pending = s.pendingPermissions;
   // Só ferramentas de leitura têm decisão rápida na lista: o resumo delas mostra tudo o que será feito.
-  // Edições, comandos e o resto abrem a sessão, onde o pedido aparece com a entrada completa.
+  // O resumo aparece inteiro (sem corte de linhas). Edições, comandos e o resto abrem a sessão,
+  // onde o pedido aparece com a entrada completa.
   const quick = pending.length === 1 && QUICK_TOOLS.has(pending[0].toolName) ? pending[0] : undefined;
   const [deciding, setDeciding] = useState(false);
   const status: SessionStatus = pending.length ? "waiting_input" : s.status;
@@ -78,7 +79,7 @@ export function SessionRow({ item, onPress, showHost }: { item: SessionRef; onPr
         </View>
         {quick ? (
           <View style={styles.ask}>
-            <Text style={styles.askText} numberOfLines={3}>
+            <Text style={styles.askText} selectable>
               <Text style={{ fontWeight: "700" }}>{quick.toolName}</Text> {quick.summary}
             </Text>
             <View style={styles.askBtns}>
