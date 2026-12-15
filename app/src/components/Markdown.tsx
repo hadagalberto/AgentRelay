@@ -127,9 +127,9 @@ function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): Reac
   }
 }
 
-// Os trechos têm tamanho máximo para a busca continuar linear mesmo com muitos "[" ou "*" sem par.
+// Cada trecho para no próximo delimitador do mesmo tipo, então a busca é linear mesmo com muitos "[" ou "*" sem par.
 const INLINE =
-  /(`[^`\n]{1,500}`)|(\*\*[^*\n]{1,500}\*\*)|(__[^_\n]{1,500}__)|(\*[^*\s][^*\n]{0,500}\*)|(\[[^\]\n]{1,300}\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^[\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
 
 function inline(s: string, styles: Styles): ReactNode[] {
   const out: ReactNode[] = [];
