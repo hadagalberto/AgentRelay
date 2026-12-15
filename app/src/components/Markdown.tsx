@@ -128,8 +128,9 @@ function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): Reac
 }
 
 // Cada trecho para no próximo delimitador do mesmo tipo, então a busca é linear mesmo com muitos "[" ou "*" sem par.
+// Rótulos de link aceitam escapes (\[, \]); um "[" escapado nunca abre link, o que mantém a busca linear.
 const INLINE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[[^[\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|((?<!\\)\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
 
 function inline(s: string, styles: Styles): ReactNode[] {
   const out: ReactNode[] = [];
@@ -143,8 +144,8 @@ function inline(s: string, styles: Styles): ReactNode[] {
     else if (m[2] || m[3]) out.push(<Text key={k++} style={styles.bold}>{tok.slice(2, -2)}</Text>);
     else if (m[4]) out.push(<Text key={k++} style={styles.italic}>{tok.slice(1, -1)}</Text>);
     else {
-      const link = m[5] ? tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/) : null;
-      const label = link ? link[1] : tok;
+      const link = m[5] ? tok.match(/^\[((?:[^\]\\]|\\.)+)\]\(([^)]+)\)$/) : null;
+      const label = link ? link[1].replace(/\\([[\]\\])/g, "$1") : tok;
       const url = link ? link[2] : tok;
       out.push(
         <Text key={k++} style={styles.link} onPress={() => Linking.openURL(url).catch(() => undefined)}>
