@@ -122,6 +122,9 @@ test("importTranscript atualiza a cópia quando a original mudou depois", async 
 
 test("ownersPathFor separa os vínculos de cada config", () => {
   assert.equal(ownersPathFor(join(DATA_DIR, "config.json")), join(DATA_DIR, "owners.json"));
-  assert.equal(ownersPathFor("/x/a.json"), "/x/a.owners.json");
+  assert.equal(ownersPathFor("/x/a.json"), "/x/a.json.owners");
   assert.notEqual(ownersPathFor("/x/a.json"), ownersPathFor("/x/b.json"));
+  assert.notEqual(ownersPathFor("/x/a.json"), ownersPathFor("/x/a"));
+  // nunca aponta para outro config .json
+  assert.ok(!ownersPathFor("/x/a.json").endsWith(".json"));
 });

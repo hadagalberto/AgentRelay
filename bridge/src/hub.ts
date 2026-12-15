@@ -44,11 +44,14 @@ export interface HubEvents {
   permission: (req: PermissionRequest, info: SessionInfo) => void;
 }
 
-/** owners.json para o config padrão; `<config>.owners.json` para qualquer outro. */
+/**
+ * owners.json para o config padrão; para qualquer outro, o nome completo do config + ".owners"
+ * (sem tirar a extensão, para `a` e `a.json` não dividirem o mesmo arquivo).
+ */
 export function ownersPathFor(configPath: string) {
   const def = join(DATA_DIR, "config.json");
   if (sameProfileDir(configPath, def, process.platform === "win32" || process.platform === "darwin")) return join(DATA_DIR, "owners.json");
-  return configPath.replace(/\.json$/i, "") + ".owners.json";
+  return `${configPath}.owners`;
 }
 
 export class Hub extends EventEmitter {
