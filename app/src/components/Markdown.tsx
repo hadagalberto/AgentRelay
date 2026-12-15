@@ -141,7 +141,7 @@ function renderBlock(b: Block, i: number, styles: Styles, colors: Palette): Reac
 // O primeiro grupo é um escape de pontuação ("\*", "\[", "\\"): como a busca anda da esquerda para a direita,
 // ele é consumido antes que o caractere escapado possa abrir negrito, itálico ou link.
 const INLINE =
-  /(\\[!-/:-@[-`{-~])|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
+  /(\\[!-/:-@[-`{-~])|(`[^`\n]+`)|(\*\*(?:[^*\\\n]|\\.)+\*\*)|(__(?:[^_\\\n]|\\.)+__)|(\*(?:[^*\s\\]|\\.)(?:[^*\\\n]|\\.)*\*)|(\[(?:[^[\]\\\n]|\\.)+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)]+)/g;
 
 const unescape = (t: string) => t.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
