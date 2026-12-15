@@ -198,6 +198,8 @@ class HostConnection {
         }
       } catch (e: any) {
         patchHost(this.host.id, () => ({ error: String(e?.message ?? e) }));
+        // O "hello" não voltou com o socket aberto: derruba para reconectar e reassinar tudo do zero.
+        if (this.ws === ws) ws.close();
       }
     };
 

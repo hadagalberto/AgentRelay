@@ -1,7 +1,7 @@
 # Builds e releases (runners padrão do GitHub são gratuitos em repositório público).
 #  - Pull request que mexe no app ou no bridge: gera o APK e o pacote do CLI como artifacts.
 #  - Tag v* (ex.: v0.2.0): gera tudo e publica um GitHub Release com o APK e o
-#    pacote do CLI; publica o CLI no npm se o secret NPM_TOKEN existir.
+#    pacote do CLI; publica o CLI no npm via Trusted Publishing (OIDC, sem token).
 #  - Manual: Actions > Build e release > Run workflow.
 #
 # Assinatura do APK: se os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
@@ -11,7 +11,8 @@ name: Build e release
 
 on:
   push:
-    tags: ["v*"]
+    # v*: release completo (APK + CLI). cli-v*: só publica o CLI no npm, sem esperar o Android.
+    tags: ["v*", "cli-v*"]
   pull_request:
     paths:
       - "app/**"
@@ -39,6 +40,8 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/tags/cli-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#cli-v}"
           else
             VERSION="$(node -p 'require("./app/app.json").expo.version')-dev.${GITHUB_RUN_NUMBER}"
           fi
@@ -52,6 +55,7 @@ jobs:
 
   android:
     needs: version
+    if: ${{ !startsWith(github.ref, 'refs/tags/cli-v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -154,14 +158,72 @@ jobs:
           path: dist/*.tgz
           if-no-files-found: error
 
+  npm:
+    # Publica o CLI assim que ele fica pronto, sem esperar o APK. Uma falha aqui não impede o Release.
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/cli-v'))
+    needs: [version, cli]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      cli_mismatch: ${{ steps.npm.outputs.cli_mismatch }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli
+          path: dist
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Publicar no npm (Trusted Publishing; NPM_TOKEN só como alternativa)
+        id: npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # Trusted Publishing (OIDC) precisa do npm 11.5.1 ou mais novo.
+          npm install -g npm@^11.5.1 >/dev/null
+          npm --version
+          # Com Trusted Publishing não há token. O NPM_TOKEN só é usado se existir
+          # (por exemplo, na primeira publicação, antes de o pacote existir no npm).
+          if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
+          TGZ="$(ls dist/*.tgz)"
+          if ! VIEW_ERR="$(npm view @hadagalberto.junior/agentrelay name 2>&1 >/dev/null)"; then
+            if ! grep -q E404 <<<"$VIEW_ERR"; then
+              echo "::warning::Não deu para consultar o npm; a publicação não foi verificada. $VIEW_ERR"
+              exit 1
+            fi
+            if [ -z "$NPM_TOKEN" ]; then
+              echo "::notice::O pacote @hadagalberto.junior/agentrelay ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
+              exit 0
+            fi
+          fi
+          PUBLISHED="$(npm view "@hadagalberto.junior/agentrelay@${VERSION}" dist.integrity 2>/dev/null || true)"
+          if [ -n "$PUBLISHED" ]; then
+            LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
+            if [ "$PUBLISHED" != "$LOCAL" ]; then
+              echo "::error::@hadagalberto.junior/agentrelay@${VERSION} já está no npm com outro conteúdo ($PUBLISHED != $LOCAL). Publique uma versão nova."
+              # O Release não anexa este .tgz, para os dois canais não terem bytes diferentes na mesma versão.
+              echo "cli_mismatch=true" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            echo "::notice::@hadagalberto.junior/agentrelay@${VERSION} já está no npm com o mesmo tarball; pulando."
+            exit 0
+          fi
+          TAG=latest
+          [[ "$VERSION" == *-* ]] && TAG=next
+          npm publish "$TGZ" --access public --provenance --tag "$TAG"
+
   release:
-    # Só publica em push de tag; execução manual (mesmo escolhendo uma tag) apenas gera os artefatos.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [version, android, cli]
+    # Só publica em push de tag v*; execução manual (mesmo escolhendo uma tag) apenas gera os artefatos.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.android.result == 'success' && needs.cli.result == 'success' }}
+    needs: [version, android, cli, npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -172,37 +234,20 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - name: Publicar no npm (se NPM_TOKEN existir)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::NPM_TOKEN não configurado; pulando a publicação no npm."
-            exit 0
-          fi
-          TGZ="$(ls dist/agentrelay-*.tgz)"
-          PUBLISHED="$(npm view "agentrelay@${VERSION}" dist.integrity 2>/dev/null || true)"
-          if [ -n "$PUBLISHED" ]; then
-            LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
-            if [ "$PUBLISHED" != "$LOCAL" ]; then
-              echo "::error::agentrelay@${VERSION} já está no npm com outro conteúdo ($PUBLISHED != $LOCAL). Publique uma versão nova."
-              exit 1
-            fi
-            echo "::notice::agentrelay@${VERSION} já está no npm com o mesmo tarball; pulando."
-            exit 0
-          fi
-          TAG=latest
-          [[ "$GITHUB_REF_NAME" == *-* ]] && TAG=next
-          npm publish "$TGZ" --access public --provenance --tag "$TAG"
       - name: Criar GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          CLI_MISMATCH: ${{ needs.npm.outputs.cli_mismatch }}
         run: |
-          TGZ="$(ls dist/agentrelay-*.tgz)"
+          TGZ="$(ls dist/*.tgz)"
+          if [ "$CLI_MISMATCH" = true ]; then
+            echo "::warning::O .tgz difere do que está no npm; o Release sai sem o CLI."
+            rm -f dist/*.tgz
+          fi
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$TGZ")"
+          if [ "$CLI_MISMATCH" = true ]; then URL="@hadagalberto.junior/agentrelay@${VERSION}"; fi
           cat > notes.md <<EOF
           ## Instalação
 

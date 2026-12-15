@@ -1,5 +1,5 @@
 {
-  "name": "agentrelay",
+  "name": "@hadagalberto.junior/agentrelay",
   "version": "0.1.0",
   "description": "Controle pelo celular sessões do Claude Code (e outros agentes) de várias contas ao mesmo tempo",
   "scripts": {
@@ -8,7 +8,7 @@
     "prepack": "npm run build",
     "start": "node dist/cli.js start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test \"src/**/*.test.ts\"",
+    "test": "node scripts/test.mjs",
     "format": "prettier --write src"
   },
   "license": "MIT",

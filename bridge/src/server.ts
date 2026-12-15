@@ -144,7 +144,7 @@ export function startServer(cfg: BridgeConfig) {
     follow: async (c, m) => {
       const accountId = String(m.accountId ?? "");
       const nativeId = String(m.nativeId ?? "");
-      const key = `${accountId}:${nativeId}`;
+      const key = `${accountId}\n${nativeId}`;
       c.follows.get(key)?.();
       c.follows.delete(key);
       const req = {};
@@ -168,7 +168,7 @@ export function startServer(cfg: BridgeConfig) {
       return { events: f.events };
     },
     unfollow: (c, m) => {
-      const key = `${m.accountId}:${m.nativeId}`;
+      const key = `${m.accountId}\n${m.nativeId}`;
       c.followReqs.delete(key);
       c.follows.get(key)?.();
       c.follows.delete(key);
