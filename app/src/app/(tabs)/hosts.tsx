@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useShallow } from "zustand/react/shallow";
 import { Button, Empty, Group, GroupRow, IconButton, ScreenHeader, SectionTitle } from "@/components/ui";
+import { DEMO_HOST, isDemoUrl } from "@/lib/demo";
 import { reconnectAll, useStore, type ConnState } from "@/lib/store";
 import { makeStyles, providerLabel, useColors, useThemePref, type Palette, type ThemePref } from "@/lib/theme";
 
@@ -25,8 +26,8 @@ const THEMES: { pref: ThemePref; label: string; icon: "moon" | "sunny" | "phone-
 export default function Hosts() {
   const styles = useStyles();
   const colors = useColors();
-  const { hosts, hostState, removeHost } = useStore(
-    useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, removeHost: s.removeHost })),
+  const { hosts, hostState, removeHost, addHost, ready } = useStore(
+    useShallow((s) => ({ hosts: s.hosts, hostState: s.hostState, removeHost: s.removeHost, addHost: s.addHost, ready: s.ready })),
   );
   const { pref, setPref } = useThemePref();
   const online = hosts.filter((h) => hostState[h.id]?.conn === "online").length;
@@ -40,9 +41,16 @@ export default function Hosts() {
         right={<IconButton name="qr-code-outline" label="Parear PC" onPress={() => router.push("/pair")} />}
       />
       <ScrollView contentContainerStyle={styles.content}>
-        {!hosts.length ? (
+        {ready && !hosts.length ? (
           <Empty icon="desktop-outline" title="Nenhum PC pareado" hint="Rode 'agentrelay' no PC e leia o QR code.">
             <Button title="Parear um PC" icon="qr-code-outline" onPress={() => router.push("/pair")} />
+            <Button
+              title="Experimentar sem PC (demonstração)"
+              kind="secondary"
+              icon="play-circle-outline"
+              onPress={() => addHost(DEMO_HOST)}
+              style={{ marginTop: 10 }}
+            />
           </Empty>
         ) : null}
 
@@ -57,7 +65,13 @@ export default function Hosts() {
                   icon="desktop-outline"
                   iconColor={colors.text}
                   title={st?.server?.name ?? h.name}
-                  subtitle={st?.error && st.conn !== "online" ? st.error : (st?.url ?? h.urls[0])}
+                  subtitle={
+                    isDemoUrl(h.urls[0])
+                      ? "Demonstração: dados de exemplo, nada roda no seu PC"
+                      : st?.error && st.conn !== "online"
+                        ? st.error
+                        : (st?.url ?? h.urls[0])
+                  }
                   right={
                     <View style={styles.status}>
                       <View style={[styles.dot, { backgroundColor: c.color }]} />
@@ -77,7 +91,7 @@ export default function Hosts() {
                 <GroupRow
                   icon="trash-outline"
                   iconColor={colors.danger}
-                  title="Remover este PC"
+                  title={isDemoUrl(h.urls[0]) ? "Sair da demonstração" : "Remover este PC"}
                   right={<View />}
                   onPress={() =>
                     Alert.alert("Remover PC?", h.name, [

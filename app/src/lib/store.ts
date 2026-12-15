@@ -1,5 +1,6 @@
 // Estado global: PCs pareados, conexões WebSocket e sessões de todas as contas.
 import { create } from "zustand";
+import { DemoSocket, isDemoUrl } from "./demo";
 import { loadHosts, newHostId, saveHosts, type Host } from "./hosts";
 import { notifyPermission, notifyTurnDone } from "./notify";
 import type {
@@ -44,6 +45,14 @@ interface Store {
   setFocused(key?: string): void;
 }
 
+/** Serializa as gravações da lista de PCs: duas operações seguidas não se sobrescrevem. */
+let hostsQueue: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = hostsQueue.then(fn, fn);
+  hostsQueue = run.catch(() => undefined);
+  return run;
+}
+
 const emptyState = (): HostState => ({ conn: "connecting", accounts: [], projects: [], sessions: {} });
 
 export const useStore = create<Store>((set, get) => ({
@@ -60,33 +69,40 @@ export const useStore = create<Store>((set, get) => ({
     for (const h of hosts) connect(h);
   },
 
-  async addHost(data) {
-    // Mesmo token = mesmo PC: atualiza os endereços em vez de duplicar.
-    const existing = get().hosts.find((h) => h.token === data.token);
-    const host: Host = existing ? { ...existing, ...data } : { ...data, id: newHostId() };
-    const hosts = existing ? get().hosts.map((h) => (h.id === host.id ? host : h)) : [...get().hosts, host];
-    await saveHosts(hosts);
-    set((s) => ({ hosts, hostState: { ...s.hostState, [host.id]: s.hostState[host.id] ?? emptyState() } }));
-    disconnect(host.id);
-    connect(host);
-    return host;
-  },
-
-  async removeHost(id) {
-    disconnect(id);
-    const hosts = get().hosts.filter((h) => h.id !== id);
-    await saveHosts(hosts);
-    set((s) => {
-      const hostState = { ...s.hostState };
-      delete hostState[id];
-      return { hosts, hostState };
+  addHost(data) {
+    return serial(async () => {
+      // Mesmo token = mesmo PC: atualiza os endereços em vez de duplicar.
+      // A demonstração tem identidade própria: um PC com o mesmo token não a substitui.
+      const existing = get().hosts.find((h) => h.token === data.token && isDemoUrl(h.urls[0]) === isDemoUrl(data.urls[0]));
+      const host: Host = existing ? { ...existing, ...data } : { ...data, id: newHostId() };
+      const hosts = existing ? get().hosts.map((h) => (h.id === host.id ? host : h)) : [...get().hosts, host];
+      await saveHosts(hosts);
+      set((s) => ({ hosts, hostState: { ...s.hostState, [host.id]: s.hostState[host.id] ?? emptyState() } }));
+      disconnect(host.id);
+      connect(host);
+      return host;
     });
   },
 
-  async renameHost(id, name) {
-    const hosts = get().hosts.map((h) => (h.id === id ? { ...h, name } : h));
-    await saveHosts(hosts);
-    set({ hosts });
+  removeHost(id) {
+    return serial(async () => {
+      disconnect(id);
+      const hosts = get().hosts.filter((h) => h.id !== id);
+      await saveHosts(hosts);
+      set((s) => {
+        const hostState = { ...s.hostState };
+        delete hostState[id];
+        return { hosts, hostState };
+      });
+    });
+  },
+
+  renameHost(id, name) {
+    return serial(async () => {
+      const hosts = get().hosts.map((h) => (h.id === id ? { ...h, name } : h));
+      await saveHosts(hosts);
+      set({ hosts });
+    });
   },
 
   setFocused(key) {
@@ -144,7 +160,9 @@ class HostConnection {
     const url = this.host.urls[this.urlIndex % this.host.urls.length];
     patchHost(this.host.id, () => ({ conn: "connecting", url }));
     const sep = url.includes("?") ? "&" : "?";
-    const ws = new WebSocket(`${url.replace(/\/$/, "")}/ws${sep}token=${encodeURIComponent(this.host.token)}`);
+    const ws = isDemoUrl(url)
+      ? (new DemoSocket() as unknown as WebSocket) // modo demonstração: bridge simulado no próprio app
+      : new WebSocket(`${url.replace(/\/$/, "")}/ws${sep}token=${encodeURIComponent(this.host.token)}`);
     this.ws = ws;
     let opened = false;
     let done = false;
