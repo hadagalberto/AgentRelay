@@ -61,8 +61,10 @@ test("arquivo de donos corrompido é ignorado", () => {
   assert.equal(new OwnerStore(file).get("x"), undefined);
 });
 
-test("sameProfileDir ignora maiúsculas e barra final", () => {
-  assert.ok(sameProfileDir("/Users/A/.claude/", "/users/a/.claude"));
+test("sameProfileDir: maiúsculas só importam em disco que diferencia", () => {
+  assert.ok(sameProfileDir("/Users/A/.claude/", "/users/a/.claude", true));
+  assert.ok(!sameProfileDir("/tmp/Profile", "/tmp/profile", false));
+  assert.ok(sameProfileDir("/tmp/profile/", "/tmp/profile", false));
   assert.ok(!sameProfileDir("/u/.claude", "/u/.claude-2"));
 });
 

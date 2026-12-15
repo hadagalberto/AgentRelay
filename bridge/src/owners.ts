@@ -15,6 +15,8 @@ import type { AccountConfig } from "./types.js";
 /** Lembra com que conta o AgentRelay abriu cada sessão (id nativo → id da conta). */
 export class OwnerStore {
   private map = new Map<string, string>();
+  /** Última gravação falhou: a próxima chamada de `set` tenta de novo, mesmo sem mudança. */
+  private dirty = false;
 
   constructor(private file?: string) {
     if (!file || !existsSync(file)) return;
@@ -31,23 +33,27 @@ export class OwnerStore {
   }
 
   set(nativeId: string, accountId: string) {
-    if (this.map.get(nativeId) === accountId) return;
+    if (this.map.get(nativeId) === accountId && !this.dirty) return;
     this.map.set(nativeId, accountId);
     if (!this.file) return;
+    this.dirty = true;
     try {
       mkdirSync(dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp`;
       writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map), null, 2), { mode: 0o600 });
       renameSync(tmp, this.file);
+      this.dirty = false;
     } catch {
       /* sem disco: a atribuição vale só até o bridge reiniciar */
     }
   }
 }
 
-/** Compara pastas de perfil sem diferenciar maiúsculas (Windows/macOS). */
-export function sameProfileDir(a: string, b: string) {
-  return resolve(a).toLowerCase() === resolve(b).toLowerCase();
+/** Compara pastas de perfil; sem diferenciar maiúsculas só onde o disco não diferencia (Windows/macOS). */
+export function sameProfileDir(a: string, b: string, caseInsensitive = process.platform === "win32" || process.platform === "darwin") {
+  const x = resolve(a);
+  const y = resolve(b);
+  return caseInsensitive ? x.toLowerCase() === y.toLowerCase() : x === y;
 }
 
 /**

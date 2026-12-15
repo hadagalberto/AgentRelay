@@ -73,6 +73,8 @@ export interface HistoryItem {
   updatedAt: number;
   /** Arquivo alterado nos últimos minutos: provavelmente aberta no terminal ou no Desktop. */
   active?: boolean;
+  /** App que gravou a sessão (entrypoint do Claude: "cli", "claude-desktop"...). */
+  source?: string;
 }
 
 export interface HelloData {

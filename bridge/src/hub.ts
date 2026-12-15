@@ -124,16 +124,22 @@ export class Hub extends EventEmitter {
         const items = await this.provider(rep)
           .listHistory({ ...rep, profileDir: dir }, limit)
           .catch(() => [] as HistoryItem[]);
-        const out: HistoryItem[] = [];
+        const out: { item: HistoryItem; dir: string }[] = [];
         for (const h of items) {
           const owner = resolveOwner(claude, claudeProfileDir, dir, h.nativeId, h.source, this.owners);
-          if (!owner) continue;
-          this.sessionDirs.set(h.nativeId, dir);
-          out.push({ ...h, accountId: owner.id });
+          if (owner) out.push({ item: { ...h, accountId: owner.id }, dir });
         }
         return out;
       }),
     );
+    // Uma sessão retomada por outra conta existe nas duas pastas (a original e a cópia):
+    // fica só a versão mais recente, e é dela que o histórico e o "ao vivo" leem.
+    const newest = new Map<string, { item: HistoryItem; dir: string }>();
+    for (const e of fromClaude.flat()) {
+      const cur = newest.get(e.item.nativeId);
+      if (!cur || e.item.updatedAt > cur.item.updatedAt) newest.set(e.item.nativeId, e);
+    }
+    for (const [nid, e] of newest) this.sessionDirs.set(nid, e.dir);
     const fromOthers = await Promise.all(
       others.map((a) =>
         this.provider(a)
@@ -143,7 +149,7 @@ export class Hub extends EventEmitter {
     );
 
     const live = new Set(this.list().map((s) => `${s.accountId}\n${s.nativeId}`));
-    return [...fromClaude.flat(), ...fromOthers.flat()]
+    return [...[...newest.values()].map((e) => e.item), ...fromOthers.flat()]
       .filter((h) => !accountId || h.accountId === accountId)
       .filter((h) => !live.has(`${h.accountId}\n${h.nativeId}`))
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -157,9 +163,10 @@ export class Hub extends EventEmitter {
   private withSessionDir(a: AccountConfig, nativeId: string): AccountConfig {
     if (a.provider !== "claude") return a;
     const own = claudeProfileDir(a);
+    // A cópia na pasta da própria conta é a que recebe os eventos novos depois de retomar.
+    if (findTranscriptFile(own, nativeId)) return a;
     let dir = this.sessionDirs.get(nativeId);
     if (!dir) {
-      if (findTranscriptFile(own, nativeId)) return a;
       dir = this.cfg.accounts
         .filter((x) => x.provider === "claude")
         .map(claudeProfileDir)
@@ -263,7 +270,15 @@ export class Hub extends EventEmitter {
     if (params.resumeNativeId && account.provider === "claude") {
       // Sessão gravada na pasta de outra conta: copia para a pasta desta antes de retomar.
       const from = this.withSessionDir(account, params.resumeNativeId);
-      if (from !== account) importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId);
+      if (from !== account) {
+        try {
+          importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId);
+        } catch (e) {
+          this.sessions.delete(id);
+          throw new Error(`Não consegui copiar a sessão para a pasta da conta "${accountId}": ${(e as Error).message}`);
+        }
+        this.sessionDirs.delete(params.resumeNativeId);
+      }
       this.owners.set(params.resumeNativeId, accountId);
     }
     if (params.resumeNativeId) {
