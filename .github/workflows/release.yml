@@ -187,26 +187,26 @@ jobs:
           # (por exemplo, na primeira publicação, antes de o pacote existir no npm).
           if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
           TGZ="$(ls dist/agentrelay-*.tgz)"
-          if ! VIEW_ERR="$(npm view @agentrelay/cli name 2>&1 >/dev/null)"; then
+          if ! VIEW_ERR="$(npm view @agentrelayhq/cli name 2>&1 >/dev/null)"; then
             if ! grep -q E404 <<<"$VIEW_ERR"; then
               echo "::warning::Não deu para consultar o npm; a publicação não foi verificada. $VIEW_ERR"
               exit 1
             fi
             if [ -z "$NPM_TOKEN" ]; then
-              echo "::notice::O pacote @agentrelay/cli ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
+              echo "::notice::O pacote @agentrelayhq/cli ainda não existe no npm. Faça a primeira publicação à mão e cadastre o Trusted Publisher (veja docs/releases.md)."
               exit 0
             fi
           fi
-          PUBLISHED="$(npm view "@agentrelay/cli@${VERSION}" dist.integrity 2>/dev/null || true)"
+          PUBLISHED="$(npm view "@agentrelayhq/cli@${VERSION}" dist.integrity 2>/dev/null || true)"
           if [ -n "$PUBLISHED" ]; then
             LOCAL="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)"
             if [ "$PUBLISHED" != "$LOCAL" ]; then
-              echo "::error::@agentrelay/cli@${VERSION} já está no npm com outro conteúdo ($PUBLISHED != $LOCAL). Publique uma versão nova."
+              echo "::error::@agentrelayhq/cli@${VERSION} já está no npm com outro conteúdo ($PUBLISHED != $LOCAL). Publique uma versão nova."
               # O Release não anexa este .tgz, para os dois canais não terem bytes diferentes na mesma versão.
               echo "cli_mismatch=true" >> "$GITHUB_OUTPUT"
               exit 1
             fi
-            echo "::notice::@agentrelay/cli@${VERSION} já está no npm com o mesmo tarball; pulando."
+            echo "::notice::@agentrelayhq/cli@${VERSION} já está no npm com o mesmo tarball; pulando."
             exit 0
           fi
           TAG=latest
@@ -225,7 +225,7 @@ jobs:
             rm -f dist/agentrelay-*.tgz
           fi
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$TGZ")"
-          if [ "$CLI_MISMATCH" = true ]; then URL="@agentrelay/cli@${VERSION}"; fi
+          if [ "$CLI_MISMATCH" = true ]; then URL="@agentrelayhq/cli@${VERSION}"; fi
           cat > notes.md <<EOF
           ## Instalação
 
