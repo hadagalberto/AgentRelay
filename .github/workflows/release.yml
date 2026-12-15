@@ -101,8 +101,14 @@ jobs:
               MODE=full; VERSION="$APP_NOW"; TAG="v$APP_NOW"
             elif ! on_npm "$CLI_NOW"; then
               # Também cobre uma tag cli-v* que já existe mas cuja publicação falhou.
-              MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"
-              if tag_exists "$TAG"; then warn_cli_tag "$TAG"; else CREATE_TAG=true; fi
+              V_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/v$CLI_NOW" --jq .sha 2>/dev/null || true)"
+              if [[ -n "$V_SHA" && "$V_SHA" != "$GITHUB_SHA" ]]; then
+                # A versão foi reservada por um release completo de outro commit, que publica esse CLI.
+                echo "::warning::CLI $CLI_NOW reservado pelo release v$CLI_NOW ($V_SHA); este commit não publica. Suba a versão do bridge."
+              else
+                MODE=cli; VERSION="$CLI_NOW"; TAG="cli-v$CLI_NOW"
+                if tag_exists "$TAG"; then warn_cli_tag "$TAG"; else CREATE_TAG=true; fi
+              fi
             else
               echo "Nenhuma versão nova (app $APP_NOW, CLI $CLI_NOW); nada a publicar."
             fi
@@ -148,8 +154,9 @@ jobs:
           echo "Modo: $MODE | versão: ${VERSION:-} | tag: ${TAG:-}"
 
   android:
-    needs: version
-    if: needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'dev'
+    # Espera a reserva da tag: um commit que perdeu a reserva não assina APK com a chave oficial.
+    needs: [version, reserve-tag]
+    if: ${{ !cancelled() && (needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'dev') && needs.reserve-tag.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -455,7 +462,10 @@ jobs:
               # Tira do Release um .tgz antigo com a mesma versão, que já não bate com o npm,
               # e troca a instrução de instalação para o pacote do npm.
               ASSET="$(basename "$TGZ")"
-              if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$ASSET"; then
+              if ! ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"; then
+                echo "::error::Não deu para listar os assets do Release $TAG; confira se $ASSET (diverge do npm) ainda está lá."
+                CLEANUP_FAILED=true
+              elif grep -qxF "$ASSET" <<<"$ASSETS"; then
                 if gh release delete-asset "$TAG" "$ASSET" -y; then
                   echo "::warning::$ASSET removido do Release (diverge do npm)."
                 else
@@ -463,8 +473,12 @@ jobs:
                   CLEANUP_FAILED=true
                 fi
               fi
-              gh release edit "$TAG" --notes-file notes.md ||
-                { echo "::error::Não deu para atualizar as notas do Release $TAG."; CLEANUP_FAILED=true; }
+              # Troca só a linha de instalação; o resto das notas fica como está.
+              if BODY="$(gh release view "$TAG" --json body --jq .body)" &&
+                 printf '%s\n' "$BODY" | sed "s#npm install -g https://[^ ]*/${ASSET}#npm install -g ${URL}#" > notes-edit.md &&
+                 gh release edit "$TAG" --notes-file notes-edit.md; then :; else
+                echo "::error::Não deu para atualizar as notas do Release $TAG."; CLEANUP_FAILED=true
+              fi
             fi
             if [ "$HAS_KEY" = true ]; then
               gh release upload "$TAG" dist/* --clobber
