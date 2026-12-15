@@ -7,7 +7,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { JsonlTail } from "./tail.js";
@@ -78,7 +78,15 @@ export function importTranscript(fromDir: string, toDir: string, nativeId: strin
   const dest = join(toDir, "projects", basename(dirname(src)), `${nativeId}.jsonl`);
   if (existsSync(dest)) return true;
   mkdirSync(dirname(dest), { recursive: true });
-  copyFileSync(src, dest);
+  // Copia para um temporário e renomeia: uma interrupção nunca deixa um .jsonl parcial no destino.
+  const tmp = `${dest}.${process.pid}.tmp`;
+  try {
+    copyFileSync(src, tmp);
+    renameSync(tmp, dest);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   return true;
 }
 

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { DATA_DIR, type BridgeConfig } from "./config.js";
+import { dirname, join } from "node:path";
+import { CONFIG_PATH, type BridgeConfig } from "./config.js";
 import { OwnerStore, resolveOwner, sameProfileDir } from "./owners.js";
 import { claudeProfileDir, findTranscriptFile, importTranscript } from "./providers/claude.js";
 import type {
@@ -54,7 +54,8 @@ export class Hub extends EventEmitter {
   constructor(
     private cfg: BridgeConfig,
     private providers: Map<string, AgentProvider>,
-    private owners = new OwnerStore(join(DATA_DIR, "owners.json")),
+    // Ao lado do config em uso: configs diferentes (--config) não dividem o mesmo arquivo.
+    private owners = new OwnerStore(join(dirname(CONFIG_PATH), "owners.json")),
   ) {
     super();
   }
@@ -279,7 +280,7 @@ export class Hub extends EventEmitter {
         }
         this.sessionDirs.delete(params.resumeNativeId);
       }
-      this.owners.set(params.resumeNativeId, accountId);
+      // A conta só vira dona quando o SDK confirmar a retomada (callback nativeId abaixo).
     }
     if (params.resumeNativeId) {
       // Mostra o histórico antes das mensagens novas.
