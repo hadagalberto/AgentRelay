@@ -10,7 +10,17 @@ permissions:
 
 jobs:
   bridge:
-    runs-on: ubuntu-latest
+    # O bridge roda no PC do usuário: testa nos três sistemas.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22]
+        include:
+          # Menor versão aceita no package.json (engines).
+          - os: ubuntu-latest
+            node: 20
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: bridge
@@ -18,11 +28,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: bridge/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
 
   app:
