@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -56,7 +56,15 @@ test("JsonlTail entrega só linhas completas, inclusive com UTF-8 cortado no mei
   const f = join(dir, "tail.jsonl");
   writeFileSync(f, user("primeira"));
   const got: unknown[] = [];
-  const tail = new JsonlTail(f, (l) => got.push(...l), 50);
+  const resets: number[] = [];
+  const tail = new JsonlTail(
+    f,
+    ({ lines, reset }) => {
+      if (reset) resets.push(got.length);
+      got.push(...lines);
+    },
+    50,
+  );
   assert.equal(tail.readExisting().length, 1);
   tail.start();
   try {
@@ -72,6 +80,49 @@ test("JsonlTail entrega só linhas completas, inclusive com UTF-8 cortado no mei
     writeFileSync(f, user("recriado")); // arquivo truncado/recriado
     await waitFor(() => got.length === 2);
     assert.equal((got[1] as any).message.content, "recriado");
+    assert.deepEqual(resets, [1], "truncar avisa que o conteúdo foi substituído");
+  } finally {
+    tail.stop();
+  }
+});
+
+test("JsonlTail percebe arquivo recriado do mesmo tamanho e o que chega antes do start", async () => {
+  const f = join(dir, "recriado.jsonl");
+  writeFileSync(f, line({ a: 1 }));
+  const chunks: { lines: unknown[]; reset: boolean }[] = [];
+  const tail = new JsonlTail(f, (c) => chunks.push(c), 50);
+  assert.equal(tail.readExisting().length, 1);
+  appendFileSync(f, line({ b: 2 })); // antes do start: não pode se perder
+  tail.start();
+  try {
+    await waitFor(() => chunks.length === 1);
+    assert.deepEqual(chunks[0], { lines: [{ b: 2 }], reset: false });
+
+    const tmp = f + ".tmp";
+    writeFileSync(tmp, line({ c: 3 }) + line({ d: 4 })); // mesmo tamanho, outro arquivo
+    rmSync(f);
+    renameSync(tmp, f);
+    await waitFor(() => chunks.length === 2);
+    assert.deepEqual(chunks[1], { lines: [{ c: 3 }, { d: 4 }], reset: true });
+  } finally {
+    tail.stop();
+  }
+});
+
+test("JsonlTail não derruba o processo quando o arquivo some e volta", async () => {
+  const f = join(dir, "some.jsonl");
+  writeFileSync(f, line({ a: 1 }));
+  const chunks: { lines: unknown[]; reset: boolean }[] = [];
+  const tail = new JsonlTail(f, (c) => chunks.push(c), 30);
+  tail.readExisting();
+  tail.start();
+  try {
+    rmSync(f);
+    await new Promise((r) => setTimeout(r, 120));
+    writeFileSync(f, line({ z: 9 }));
+    await waitFor(() => chunks.length === 1);
+    assert.equal(chunks[0].reset, true);
+    assert.deepEqual(chunks[0].lines, [{ z: 9 }]);
   } finally {
     tail.stop();
   }

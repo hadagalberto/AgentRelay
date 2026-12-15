@@ -16,7 +16,7 @@ import type {
   TranscriptFollow,
 } from "./types.js";
 
-type FollowListener = (events: ChatEvent[]) => void;
+type FollowListener = (events: ChatEvent[], reset: boolean) => void;
 
 /** Uma transcrição externa sendo acompanhada, compartilhada entre os apps conectados. */
 interface Follow {
@@ -135,20 +135,28 @@ export class Hub extends EventEmitter {
     let f = this.follows.get(key);
     if (!f) {
       const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never };
-      const stamp = (evs: Omit<ChatEvent, "id" | "ts">[]) => {
-        const out = evs.map((e) => ({ ...e, id: `f${++created.seq}`, ts: Date.now() }) as ChatEvent);
-        created.events.push(...out);
+      const stamp = (evs: Omit<ChatEvent, "id" | "ts">[], ts: number) => {
+        const out: ChatEvent[] = [];
+        for (const e of evs) out.push({ ...e, id: `f${++created.seq}`, ts } as ChatEvent);
         const max = this.cfg.maxEventsPerSession;
+        // Sem espalhar em push(...): uma transcrição longa passaria do limite de argumentos.
+        for (const e of out.length > max ? out.slice(out.length - max) : out) created.events.push(e);
         if (created.events.length > max) created.events.splice(0, created.events.length - max);
         return out;
       };
       created.ready = provider
-        .followTranscript(a, nativeId, (evs) => {
-          const out = stamp(evs);
-          for (const l of created.listeners) l(out);
+        .followTranscript(a, nativeId, (evs, reset) => {
+          if (reset) created.events = []; // arquivo recriado: o buffer antigo não vale mais
+          const out = stamp(evs, Date.now());
+          for (const l of created.listeners) l(reset ? [...created.events] : out, reset);
         })
         .then((tf) => {
-          for (const e of stamp(tf.initial)) e.ts = 0; // eventos antigos não têm hora conhecida
+          try {
+            stamp(tf.initial, 0); // eventos antigos não têm hora conhecida
+          } catch (e) {
+            tf.stop(); // não deixa o leitor sem dono se a preparação falhar
+            throw e;
+          }
           return tf;
         });
       created.ready.catch(() => this.follows.delete(key));

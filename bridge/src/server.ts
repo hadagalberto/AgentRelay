@@ -151,8 +151,8 @@ export function startServer(cfg: BridgeConfig) {
       c.followReqs.set(key, req);
       let f: Awaited<ReturnType<typeof hub.follow>>;
       try {
-        f = await hub.follow(accountId, nativeId, (events) =>
-          send(c, { type: "follow_event", accountId, nativeId, events }),
+        f = await hub.follow(accountId, nativeId, (events, reset) =>
+          send(c, { type: "follow_event", accountId, nativeId, events, reset }),
         );
       } catch (e) {
         if (c.followReqs.get(key) === req) c.followReqs.delete(key);

@@ -94,7 +94,8 @@ export type ServerPush =
   | { type: "removed"; sessionId: string }
   | { type: "event"; sessionId: string; event: ChatEvent }
   | { type: "permission"; request: PermissionRequest; session: SessionInfo }
-  | { type: "follow_event"; accountId: string; nativeId: string; events: ChatEvent[] };
+  /** `reset`: a transcrição foi recriada no PC e `events` substitui tudo o que veio antes. */
+  | { type: "follow_event"; accountId: string; nativeId: string; events: ChatEvent[]; reset?: boolean };
 
 export const PERMISSION_MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "default", label: "Perguntar", hint: "Pede aprovação para editar e rodar comandos" },

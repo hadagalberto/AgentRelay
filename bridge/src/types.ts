@@ -169,7 +169,8 @@ export interface AgentProvider {
   followTranscript?(
     account: AccountConfig,
     nativeId: string,
-    onEvents: (events: Omit<ChatEvent, "id" | "ts">[]) => void,
+    /** `reset`: o arquivo foi truncado ou recriado e `events` substitui tudo o que veio antes. */
+    onEvents: (events: Omit<ChatEvent, "id" | "ts">[], reset: boolean) => void,
   ): Promise<TranscriptFollow>;
   /** Inicia (ou retoma) uma sessão viva. */
   start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun;
