@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { ClaudeProvider, findTranscriptFile, normalizeTranscriptLines } from "./claude.js";
+import { ClaudeProvider, findTranscriptFile, isInternalMarkup, normalizeTranscriptLines } from "./claude.js";
 import { JsonlTail, MAX_BYTES_PER_POLL } from "./tail.js";
 
 const dir = mkdtempSync(join(tmpdir(), "agentrelay-follow-"));
@@ -50,6 +50,26 @@ test("normalizeTranscriptLines ignora subagentes, metadados e linhas de outros t
       ["assistant", "olá"],
     ],
   );
+});
+
+test("normalizeTranscriptLines esconde marcações do CLI, mas não prompts que começam com <", () => {
+  const blocks = (text: string) =>
+    JSON.parse(line({ type: "user", message: { role: "user", content: [{ type: "text", text }] } }));
+  const evs = normalizeTranscriptLines([
+    JSON.parse(user("<command-name>/model</command-name>\n<command-args></command-args>")),
+    JSON.parse(user("<local-command-stdout>Set model to opus</local-command-stdout>")),
+    JSON.parse(user("<bash-input>ls</bash-input>\n")),
+    blocks("<ide_opened_file>The user opened foo.ts</ide_opened_file>"),
+    JSON.parse(user("<div> não centraliza no Safari, corrige?")),
+    blocks("<T> genérico não infere aqui"),
+    JSON.parse(user("<b>negrito</b> some na tela pequena")),
+  ]);
+  assert.deepEqual(
+    evs.map((e) => e.text),
+    ["<div> não centraliza no Safari, corrige?", "<T> genérico não infere aqui", "<b>negrito</b> some na tela pequena"],
+  );
+  assert.equal(isInternalMarkup("  <system-reminder>x</system-reminder>  "), true);
+  assert.equal(isInternalMarkup("a < b"), false);
 });
 
 test("JsonlTail entrega só linhas completas, inclusive com UTF-8 cortado no meio", async () => {

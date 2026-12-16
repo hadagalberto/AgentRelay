@@ -218,6 +218,17 @@ function contentToText(content: unknown): string {
 
 type EventOut = Omit<ChatEvent, "id" | "ts">;
 
+/**
+ * Texto que o próprio Claude Code grava como mensagem do usuário: comandos (`<command-name>`),
+ * saída de `!bash` (`<bash-stdout>`), avisos (`<local-command-caveat>`, `<system-reminder>`)...
+ * Sempre abre com uma tag e termina fechando uma. Um prompt digitado que só começa com "<"
+ * (ex.: "<div> não centraliza") é do usuário e continua aparecendo.
+ */
+export function isInternalMarkup(text: string): boolean {
+  const t = text.trim();
+  return /^<[A-Za-z][\w-]*>/.test(t) && /<\/[A-Za-z][\w-]*>$/.test(t);
+}
+
 /** Converte uma mensagem do SDK/transcrição em eventos de chat. */
 export function normalizeMessage(msg: any): EventOut[] {
   const out: EventOut[] = [];
@@ -237,7 +248,7 @@ export function normalizeMessage(msg: any): EventOut[] {
   } else if (msg.type === "user") {
     const content = msg.message?.content;
     if (typeof content === "string") {
-      if (!msg.isSynthetic && !content.startsWith("<")) out.push({ kind: "user", text: content });
+      if (!msg.isSynthetic && !isInternalMarkup(content)) out.push({ kind: "user", text: content });
     } else if (Array.isArray(content)) {
       for (const b of content) {
         if (b.type === "tool_result")
@@ -247,7 +258,7 @@ export function normalizeMessage(msg: any): EventOut[] {
             isError: !!b.is_error,
             text: truncate(contentToText(b.content), 4000),
           });
-        else if (b.type === "text" && !msg.isSynthetic && !String(b.text).startsWith("<"))
+        else if (b.type === "text" && !msg.isSynthetic && !isInternalMarkup(String(b.text)))
           out.push({ kind: "user", text: b.text });
       }
     }
