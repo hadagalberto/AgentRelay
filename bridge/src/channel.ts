@@ -14,7 +14,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import { z } from "zod";
-import { CONFIG_PATH, DATA_DIR, loadConfig } from "./config.js";
+import { CONFIG_PATH, DATA_DIR } from "./config.js";
 import type { FromChannel, ToChannel } from "./links.js";
 import { sameProfileDir } from "./owners.js";
 
@@ -39,11 +39,16 @@ export interface BridgeRuntime {
   port: number;
   host: string;
   pid: number;
+  /** Segredo que só os canais locais usam em /channel (não é o token do celular). */
+  secret: string;
 }
 
 export function writeRuntime(info: BridgeRuntime) {
   try {
-    writeFileSync(runtimePathFor(CONFIG_PATH), JSON.stringify(info) + "\n", { mode: 0o600 });
+    const p = runtimePathFor(CONFIG_PATH);
+    // Apaga antes: o modo 0600 só vale para um arquivo criado agora.
+    rmSync(p, { force: true });
+    writeFileSync(p, JSON.stringify(info) + "\n", { mode: 0o600, flag: "wx" });
   } catch (e) {
     console.error(`Não consegui gravar ${runtimePathFor(CONFIG_PATH)}: ${(e as Error).message}`);
   }
@@ -71,7 +76,8 @@ function readRuntime(): BridgeRuntime | undefined {
   if (!existsSync(p)) return undefined;
   try {
     const r = JSON.parse(readFileSync(p, "utf8"));
-    if (typeof r?.port === "number") return { port: r.port, host: String(r.host ?? ""), pid: Number(r.pid) };
+    if (typeof r?.port === "number" && typeof r?.secret === "string")
+      return { port: r.port, host: String(r.host ?? ""), pid: Number(r.pid), secret: r.secret };
   } catch {
     /* arquivo pela metade: tenta de novo depois */
   }
@@ -130,17 +136,11 @@ export async function runChannel(version: string) {
   const connect = () => {
     if (closed) return;
     const rt = readRuntime();
-    let token = "";
-    try {
-      token = loadConfig().token;
-    } catch {
-      /* config ilegível: tenta de novo depois */
-    }
-    if (!rt || !token) {
+    if (!rt) {
       setTimeout(connect, (delay = Math.min(delay * 2, 30_000)));
       return;
     }
-    const sock = new WebSocket(localBridgeUrl(rt), { headers: { authorization: `Bearer ${token}` } });
+    const sock = new WebSocket(localBridgeUrl(rt), { headers: { authorization: `Bearer ${rt.secret}` } });
     ws = sock;
     sock.on("open", () => {
       delay = 1000;

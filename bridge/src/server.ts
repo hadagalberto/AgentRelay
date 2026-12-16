@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createRequire } from "node:module";
 import { readdirSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
@@ -45,11 +45,15 @@ export function startServer(cfg: BridgeConfig) {
   const hub = new Hub(cfg, providers);
   const links = new ChannelLinks();
 
-  function authorized(req: IncomingMessage): boolean {
+  // Segredo próprio dos canais, renovado a cada início e gravado só no bridge.json local (0600):
+  // o token de pareamento do celular não serve para se passar por uma sessão do PC.
+  const channelSecret = randomBytes(24).toString("hex");
+
+  function authorized(req: IncomingMessage, expectedToken = cfg.token): boolean {
     const url = new URL(req.url ?? "/", "http://x");
     const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
     const given = Buffer.from(header || url.searchParams.get("token") || "");
-    const expected = Buffer.from(cfg.token);
+    const expected = Buffer.from(expectedToken);
     return given.length === expected.length && timingSafeEqual(given, expected);
   }
 
@@ -70,7 +74,10 @@ export function startServer(cfg: BridgeConfig) {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const isChannel = path === "/channel";
     if (path !== "/ws" && path !== "/" && !isChannel) return socket.destroy();
-    if (!authorized(req) || (isChannel && !isLocalPeer(req.socket.remoteAddress, req.socket.localAddress))) {
+    const ok = isChannel
+      ? authorized(req, channelSecret) && isLocalPeer(req.socket.remoteAddress, req.socket.localAddress)
+      : authorized(req);
+    if (!ok) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       return socket.destroy();
     }
@@ -294,7 +301,7 @@ export function startServer(cfg: BridgeConfig) {
   });
 
   http.listen(cfg.port, cfg.host, async () => {
-    writeRuntime({ port: cfg.port, host: cfg.host, pid: process.pid });
+    writeRuntime({ port: cfg.port, host: cfg.host, pid: process.pid, secret: channelSecret });
     console.log(`\nAgentRelay v${VERSION}`);
     console.log(`Config: ${CONFIG_PATH}`);
     console.log(
