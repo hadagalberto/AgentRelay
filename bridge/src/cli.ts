@@ -25,7 +25,7 @@ import {
 import { ANTIGRAVITY, OPENCODE, acpEnv } from "./providers/acp.js";
 import { claudeEnv, claudeProfileDir, readTranscriptSource } from "./providers/claude.js";
 import { codexEnv } from "./providers/codex.js";
-import { resolveCommand, shellQuote } from "./providers/jsonrpc.js";
+import { cliEnv, resolveCommand, shellQuote } from "./providers/jsonrpc.js";
 import { discoverEndpoints, tailscaleServeActive, tailscaleStatus } from "./remote.js";
 import { printPairing, startServer, VERSION } from "./server.js";
 import type { AccountConfig } from "./types.js";
@@ -165,7 +165,8 @@ function runCli(command: string, args: string[], env?: Record<string, string>): 
 }
 
 function hasCli(command: string): boolean {
-  return runCli(command, ["--version"]).status === 0;
+  // Sem chaves de API no ambiente: a sondagem não precisa delas.
+  return runCli(command, ["--version"], cliEnv({})).status === 0;
 }
 
 function hasClaude(): boolean {

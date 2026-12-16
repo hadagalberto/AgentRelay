@@ -607,8 +607,16 @@ export class AcpProvider implements AgentProvider {
             planBlocked = false; // os outros modos valem nas respostas de permissão
             return;
           }
+          // Pedidos enviados durante uma entrada em Planejar que falhou esperavam o plano: descarta.
+          const dropQueued = () => {
+            if (m === "plan" && prev !== "plan" && queue.length) {
+              queue.length = 0;
+              sink.event({ kind: "error", text: "Mensagens pendentes descartadas: o modo Planejar não foi aplicado." });
+            }
+          };
           const ok = await applyMode().catch((e) => {
             mode = prev;
+            dropQueued();
             // Saindo do plano sem confirmação: o agente pode já estar fora dele, então
             // nada é enviado até uma troca confirmada.
             if (prev === "plan") planBlocked = true;
@@ -616,6 +624,7 @@ export class AcpProvider implements AgentProvider {
           });
           if (!ok) {
             mode = prev;
+            dropQueued();
             throw new Error(`O ${spec.label} não tem modo Planejar`);
           }
           planBlocked = false;

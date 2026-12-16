@@ -679,8 +679,13 @@ export class CodexProvider implements AgentProvider {
         await ready.catch(() => undefined);
         if (activeTurn === "pending")
           interruptRequested = true; // sai assim que o ID chegar
-        else if (proc && threadId && activeTurn)
-          await proc.request("turn/interrupt", { threadId, turnId: activeTurn }, 15_000).catch(() => undefined);
+        else if (proc && threadId && activeTurn) {
+          const turnId = activeTurn;
+          // Falha só conta se o turno ainda estiver rodando (senão ele já terminou sozinho).
+          await proc.request("turn/interrupt", { threadId, turnId }, 15_000).catch((e) => {
+            if (activeTurn === turnId) throw e;
+          });
+        }
       },
       setPermissionMode: async (m) => {
         mode = m;
