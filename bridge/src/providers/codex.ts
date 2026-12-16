@@ -258,16 +258,16 @@ export class CodexProvider implements AgentProvider {
       });
   }
 
-  /** Itens da sessão em ordem cronológica, só os concluídos. */
+  /** Itens da sessão em ordem cronológica; acima do teto, ficam os mais recentes. */
   private async items(p: JsonRpcProcess, threadId: string, max = MAX_TRANSCRIPT_ITEMS): Promise<{ id: string; item: any }[]> {
     const out: { id: string; item: any }[] = [];
     let cursor: string | null | undefined;
     do {
-      const res = await p.request("thread/items/list", { threadId, cursor, limit: 200, sortDirection: "asc" }, 30_000);
+      const res = await p.request("thread/items/list", { threadId, cursor, limit: 200, sortDirection: "desc" }, 30_000);
       for (const e of res?.data ?? []) if (e?.item?.id) out.push({ id: e.item.id, item: e.item });
       cursor = res?.nextCursor;
     } while (cursor && out.length < max);
-    return out;
+    return out.slice(0, max).reverse();
   }
 
   async loadTranscript(account: AccountConfig, nativeId: string): Promise<ChatEvent[]> {
@@ -700,6 +700,6 @@ export class CodexProvider implements AgentProvider {
   }
 
   dispose() {
-    this.readers.closeAll();
+    return this.readers.closeAll();
   }
 }

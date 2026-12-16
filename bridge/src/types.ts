@@ -197,5 +197,5 @@ export interface AgentProvider {
   /** Inicia (ou retoma) uma sessão viva. */
   start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun;
   /** Encerra processos auxiliares (leitores de histórico) ao desligar o bridge. */
-  dispose?(): void;
+  dispose?(): void | Promise<void>;
 }

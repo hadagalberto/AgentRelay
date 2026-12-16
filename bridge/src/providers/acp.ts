@@ -357,14 +357,17 @@ export class AcpProvider implements AgentProvider {
     const agg = new AcpAggregator((ev) => sink.event(ev));
 
     const modeOption = () => configOptions.find((o) => o?.category === "mode" && Array.isArray(o.options));
+    /** Valores de uma opção; o ACP permite agrupar ({ group/groupId, name, options: [...] }). */
+    const flatOptions = (opt: any): any[] =>
+      (opt?.options ?? []).flatMap((o: any) => (Array.isArray(o?.options) ? o.options : [o]));
     const modelOption = () => configOptions.find((o) => o?.category === "model" && Array.isArray(o.options));
 
     function rememberNormalMode() {
       const opt = modeOption();
       if (opt) {
-        const cur = opt.options.find((o: any) => o.value === opt.currentValue);
+        const cur = flatOptions(opt).find((o: any) => o.value === opt.currentValue);
         if (cur && !isPlanMode(cur)) normalModeId = cur.value;
-        else normalModeId ??= opt.options.find((o: any) => !isPlanMode(o))?.value;
+        else normalModeId ??= flatOptions(opt).find((o: any) => !isPlanMode(o))?.value;
       } else if (modes) {
         const cur = modes.availableModes.find((m) => m.id === modes!.currentModeId);
         if (cur && !isPlanMode(cur)) normalModeId = cur.id;
@@ -377,7 +380,7 @@ export class AcpProvider implements AgentProvider {
       if (!proc || !sessionId) return false;
       const opt = modeOption();
       const list: { id: string; name?: string }[] = opt
-        ? opt.options.map((o: any) => ({ id: o.value, name: o.name }))
+        ? flatOptions(opt).map((o: any) => ({ id: o.value, name: o.name }))
         : (modes?.availableModes ?? []);
       const target = mode === "plan" ? list.find(isPlanMode)?.id : normalModeId;
       // Sem modo plano no agente, "Planejar" não tem como valer: quem chamou avisa o usuário.
@@ -639,7 +642,7 @@ export class AcpProvider implements AgentProvider {
   }
 
   dispose() {
-    this.readers.closeAll();
+    return this.readers.closeAll();
   }
 }
 

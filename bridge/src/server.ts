@@ -350,7 +350,8 @@ export function startServer(cfg: BridgeConfig) {
     clearRuntime();
     for (const ws of channelWss.clients) ws.close();
     channelWss.close();
-    for (const p of providers.values()) p.dispose?.();
+    // Fecha os leitores auxiliares antes de sair (o process.exit abaixo não espera nada).
+    await Promise.all([...providers.values()].map((p) => p.dispose?.()));
     if (cfg.tailscale.serve) await tailscaleServeOff();
     wss.close();
     http.close();

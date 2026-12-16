@@ -387,7 +387,11 @@ function sameDir(a?: string, b?: string, provider = "claude") {
 
 async function setup() {
   console.log(c.bold(`\nAgentRelay v${VERSION} · configuração\n`));
-  const others = (["codex", "opencode", "antigravity"] as const).filter((k) => hasCli(PROVIDERS[k].command));
+  const cfg = loadConfig();
+  // Instalado no PATH, ou já cadastrado com um executável próprio (--command).
+  const others = (["codex", "opencode", "antigravity"] as const).filter(
+    (k) => hasCli(PROVIDERS[k].command) || cfg.accounts.some((a) => a.provider === k && a.command && hasCli(a.command)),
+  );
   const claudeOk = hasClaude();
   if (!claudeOk && !others.length) {
     console.log(c.red("Não encontrei nenhum agente de código instalado. Instale um deles e rode de novo:"));
@@ -395,7 +399,6 @@ async function setup() {
     console.log();
     process.exit(1);
   }
-  const cfg = loadConfig();
 
   // 1. Contas que já existem no PC
   const offered = new Set<string>(); // contas cujo login já foi oferecido nesta execução

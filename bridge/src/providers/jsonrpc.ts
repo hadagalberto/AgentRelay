@@ -328,12 +328,14 @@ export class RpcPool {
     }
   }
 
-  closeAll() {
+  closeAll(): Promise<void> {
+    const closing: Promise<unknown>[] = [];
     for (const e of this.entries.values()) {
       if (e.timer) clearTimeout(e.timer);
-      e.proc.then((p) => p.close()).catch(() => undefined);
+      closing.push(e.proc.then((p) => p.close()).catch(() => undefined));
     }
     this.entries.clear();
+    return Promise.all(closing).then(() => undefined);
   }
 }
 
