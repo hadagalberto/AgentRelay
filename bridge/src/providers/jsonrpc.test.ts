@@ -15,7 +15,8 @@ test("resolveCommand (Windows): nome simples só vale pelo PATH absoluto", { ski
     // Não está no PATH: falha com ENOENT em vez de deixar o cmd.exe achar o da pasta atual.
     assert.throws(() => resolveCommand("fakecli", { PATH: `.;${bin}`, PATHEXT: ".CMD" }), { code: "ENOENT" });
     // No PATH absoluto: devolve o caminho completo.
-    assert.equal(resolveCommand("fakecli", { PATH: dir, PATHEXT: ".CMD" }), join(dir, "fakecli.cmd"));
+    // (o Windows não diferencia maiúsculas: a extensão vem como está no PATHEXT)
+    assert.equal(resolveCommand("fakecli", { PATH: dir, PATHEXT: ".CMD" }).toLowerCase(), join(dir, "fakecli.cmd").toLowerCase());
     // Caminho absoluto configurado continua valendo como está.
     const abs = join(dir, "fakecli.cmd");
     assert.equal(resolveCommand(abs, { PATH: "" }), abs);
