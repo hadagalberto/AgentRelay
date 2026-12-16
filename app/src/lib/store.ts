@@ -2,11 +2,12 @@
 import { create } from "zustand";
 import { DemoSocket, isDemoUrl } from "./demo";
 import { loadHosts, newHostId, saveHosts, type Host } from "./hosts";
-import { notifyPermission, notifyTurnDone } from "./notify";
+import { notifyPcPermission, notifyPermission, notifyTurnDone } from "./notify";
 import type {
   Account,
   ChatEvent,
   HelloData,
+  PcLink,
   PermissionRequest,
   Project,
   ServerPush,
@@ -281,6 +282,15 @@ class HostConnection {
       case "follow_event":
         this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, !!m.reset);
         break;
+      case "pc_link":
+        for (const [key, cb] of this.follows)
+          if (splitFollowKey(key)[1] === m.nativeId) cb.onLink?.({ linked: m.linked, permissions: m.permissions });
+        break;
+      case "pc_permission": {
+        const key = sessionKey(hostId, `pc:${m.nativeId}`);
+        notifyPcPermission(key, m.request, this.host.name, useStore.getState().focused === key);
+        break;
+      }
       case "permission": {
         const key = sessionKey(hostId, m.session.id);
         const acc = useStore.getState().hostState[hostId]?.accounts.find((a) => a.id === m.session.accountId);
@@ -369,7 +379,7 @@ class HostConnection {
   }
 
   private async startFollow(accountId: string, nativeId: string, cb: FollowCallback) {
-    const res = await this.call<{ events: ChatEvent[] }>("follow", { accountId, nativeId });
+    const res = await this.call<{ events: ChatEvent[]; link?: PcLink }>("follow", { accountId, nativeId });
     // A tela pode ter saído enquanto o PC lia o arquivo: o "unfollow" dela pode ter chegado antes
     // do "follow" terminar, então avisa de novo para o PC parar de ler.
     if (this.follows.get(followKey(accountId, nativeId)) !== cb) {
@@ -377,6 +387,8 @@ class HostConnection {
       return;
     }
     cb.onEvents(res.events, true);
+    // Bridge antigo não manda "link": a sessão só pode ser acompanhada.
+    cb.onLink?.(res.link ?? { linked: false, permissions: [] });
   }
 
   unsubscribe(sessionId: string) {
@@ -387,6 +399,8 @@ class HostConnection {
 
 export interface FollowCallback {
   onEvents(events: ChatEvent[], reset: boolean): void;
+  /** A sessão está (ou deixou de estar) aberta no PC com `agentrelay claude`. */
+  onLink?(link: PcLink): void;
   onError?(e: unknown): void;
 }
 

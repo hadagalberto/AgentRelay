@@ -114,6 +114,7 @@ export default function History() {
                   <Text style={styles.title} numberOfLines={1}>
                     {item.title}
                   </Text>
+                  {item.linked ? <Ionicons name="phone-portrait-outline" size={12} color={colors.ok} accessibilityLabel="Ligada ao celular" /> : null}
                   <Text style={[styles.time, item.active && { color: colors.ok, fontWeight: "600" }]}>
                     {item.active ? "ao vivo" : timeAgo(item.updatedAt)}
                   </Text>

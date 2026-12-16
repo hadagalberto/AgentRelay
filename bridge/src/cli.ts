@@ -2,13 +2,16 @@
 // CLI do AgentRelay. `agentrelay` sem argumentos faz o setup na primeira vez e
 // depois só inicia o servidor.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CHANNEL_NAME, runChannel } from "./channel.js";
 import { createInterface } from "node:readline/promises";
 import {
   ACCOUNT_COLORS,
   CONFIG_PATH,
+  DATA_DIR,
   configExists,
   expandHome,
   loadConfig,
@@ -36,7 +39,11 @@ const c = {
 // ---------------------------------------------------------------------------
 // Argumentos: posicionais + --flag valor / --flag
 
-const argv = process.argv.slice(2);
+// Tudo depois de "--" vai direto para o programa chamado (ex.: agentrelay claude -- --model opus).
+const rawArgs = process.argv.slice(2);
+const dashDash = rawArgs.indexOf("--");
+const argv = dashDash >= 0 ? rawArgs.slice(0, dashDash) : rawArgs;
+const passthrough = dashDash >= 0 ? rawArgs.slice(dashDash + 1) : [];
 const flags: Record<string, string | true> = {};
 const pos: string[] = [];
 for (let i = 0; i < argv.length; i++) {
@@ -464,6 +471,48 @@ function projectRemove() {
   console.log("Projeto removido.");
 }
 
+/** Aspas para o cmd.exe (o spawn com shell no Windows junta os argumentos com espaço). */
+function winQuote(arg: string) {
+  return /[\s"&|<>^()%!]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
+}
+
+/**
+ * Abre o Claude Code no terminal com o canal do AgentRelay: a sessão segue no PC e o celular
+ * pode mandar mensagens e responder pedidos de permissão nela, sem pará-la.
+ */
+async function claudeCmd() {
+  const cfg = loadConfig();
+  const claudeAccounts = cfg.accounts.filter((a) => a.provider === "claude");
+  const id = pos[1];
+  let acc = id ? cfg.accounts.find((a) => a.id === id) : claudeAccounts.length === 1 ? claudeAccounts[0] : undefined;
+  if (!acc) {
+    const ids = claudeAccounts.map((a) => a.id).join(", ") || "(nenhuma)";
+    return fail(id ? `Conta "${id}" não existe. Contas: ${ids}` : `Diga qual conta usar: agentrelay claude <conta>. Contas: ${ids}`);
+  }
+  if (acc.provider !== "claude") return fail(`A conta "${acc.id}" não é do Claude Code.`);
+
+  // O Claude Code inicia o canal como servidor MCP só nesta sessão (não mexe no config do usuário).
+  const self = fileURLToPath(import.meta.url);
+  const args = self.endsWith(".ts") ? ["--import", "tsx", self] : [self];
+  args.push("channel", "--config", CONFIG_PATH);
+  const mcpFile = join(DATA_DIR, "channel-mcp.json");
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(mcpFile, JSON.stringify({ mcpServers: { [CHANNEL_NAME]: { command: process.execPath, args } } }, null, 2) + "\n");
+
+  const claudeArgs = ["--mcp-config", mcpFile, "--dangerously-load-development-channels", `server:${CHANNEL_NAME}`, ...pos.slice(2), ...passthrough];
+  console.log(c.dim(`AgentRelay: abrindo o Claude Code (conta "${acc.name}") ligado ao celular.`));
+  console.log(c.dim('Confirme o aviso "development channels" com "I am using this for local development".\n'));
+  const child = spawn("claude", isWin ? claudeArgs.map(winQuote) : claudeArgs, {
+    env: claudeEnv(acc),
+    stdio: "inherit",
+    shell: isWin,
+  });
+  child.on("error", (e) => fail(`Não consegui abrir o Claude Code: ${e.message}`));
+  child.on("exit", (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
+  // Ctrl+C vai para o Claude Code (mesmo grupo de processos); o AgentRelay só espera ele sair.
+  process.on("SIGINT", () => undefined);
+}
+
 function applyServerFlags(cfg: BridgeConfig) {
   if (str("port")) cfg.port = Number(str("port"));
   if (str("host")) cfg.host = str("host")!;
@@ -521,6 +570,11 @@ ${c.bold("Uso")}
                                      Sem argumentos, mostra as origens no histórico
   agentrelay login <id>              faz login numa conta (abre o navegador)
 
+  agentrelay claude [conta] [-- args]
+                                     abre o Claude Code no terminal ligado ao celular:
+                                     o app manda mensagens e aprova pedidos nesta
+                                     sessão sem pará-la (canais do Claude Code)
+
   agentrelay project add <pasta>     adiciona um atalho de pasta no app
   agentrelay project remove <pasta>
 
@@ -564,6 +618,11 @@ async function main() {
       if (sub === "add") return projectAdd();
       if (sub === "remove" || sub === "rm") return projectRemove();
       return fail(`Subcomando desconhecido: project ${sub ?? ""}`);
+    case "claude":
+      return claudeCmd();
+    case "channel":
+      // Iniciado pelo próprio Claude Code (servidor MCP por stdio); não é para rodar à mão.
+      return runChannel(VERSION);
     case "help":
       return help();
     default:

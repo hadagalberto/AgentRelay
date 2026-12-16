@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { ClaudeProvider, findTranscriptFile, isInternalMarkup, normalizeTranscriptLines } from "./claude.js";
+import { ClaudeProvider, findTranscriptFile, isInternalMarkup, normalizeTranscriptLines, unwrapAppMessage } from "./claude.js";
 import { JsonlTail, MAX_BYTES_PER_POLL } from "./tail.js";
 
 const dir = mkdtempSync(join(tmpdir(), "agentrelay-follow-"));
@@ -190,4 +190,24 @@ test("JsonlTail entrega um arquivo grande aos poucos, sem perder linhas", () => 
   for (let k = 0; k < 5; k++) tail.poll();
   assert.equal(got.length, total);
   assert.deepEqual(got.map((l: any) => l.i), Array.from({ length: total }, (_, i) => i));
+});
+
+test("mensagens do celular pelo canal aparecem como do usuário, sem a tag", () => {
+  assert.equal(unwrapAppMessage('<channel source="agentrelay" sender="phone">\nroda os testes\n</channel>'), "roda os testes");
+  assert.equal(unwrapAppMessage('<channel source="webhook">x</channel>'), undefined);
+  assert.equal(unwrapAppMessage("texto normal"), undefined);
+  const evs = normalizeTranscriptLines([
+    JSON.parse(user('<channel source="agentrelay" sender="phone">oi do celular</channel>')),
+    JSON.parse(user('<channel source="agentrelay" sender="phone">gravada como meta</channel>', { isMeta: true })),
+    { type: "user", message: { role: "user", content: [{ type: "text", text: '<channel source="agentrelay">em bloco</channel>' }] } },
+    JSON.parse(user("<command-name>/clear</command-name>", { isMeta: true })),
+  ]);
+  assert.deepEqual(
+    evs.map((e) => [e.kind, e.text]),
+    [
+      ["user", "oi do celular"],
+      ["user", "gravada como meta"],
+      ["user", "em bloco"],
+    ],
+  );
 });

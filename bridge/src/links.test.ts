@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { localBridgeUrl } from "./channel.js";
+import { ChannelLinks, SETTLE_GRACE_MS, type ToChannel } from "./links.js";
+
+const ID = "0e58e4dd-5594-41eb-8e7c-de06ae74347e";
+
+function setup() {
+  const links = new ChannelLinks();
+  const sent: ToChannel[] = [];
+  const changes: boolean[] = [];
+  links.on("change", (_id, info) => changes.push(info.linked));
+  const ch = links.attach((m) => sent.push(m));
+  return { links, sent, changes, ch };
+}
+
+test("canal se identifica, recebe mensagens e some ao desconectar", () => {
+  const { links, sent, changes, ch } = setup();
+  assert.equal(links.info(ID).linked, false);
+  assert.throws(() => links.send(ID, "oi"), /agentrelay claude/);
+  ch.receive({ type: "hello", sessionId: ID });
+  assert.equal(links.isLinked(ID), true);
+  links.send(ID, "  roda os testes  ");
+  assert.deepEqual(sent, [{ type: "message", text: "roda os testes" }]);
+  assert.throws(() => links.send(ID, "   "), /vazia/);
+  ch.close();
+  assert.equal(links.isLinked(ID), false);
+  assert.deepEqual(changes, [true, false]);
+});
+
+test("recusa hello sem ID de sessão válido e pedidos antes do hello", () => {
+  const { ch } = setup();
+  assert.throws(() => ch.receive({ type: "hello" }), /ID de sessão/);
+  assert.throws(() => ch.receive({ type: "hello", sessionId: "../../etc" }), /ID de sessão/);
+  assert.throws(
+    () =>
+      ch.receive({ type: "permission_request", request_id: "abcde", tool_name: "Bash", description: "x", input_preview: "{}" }),
+    /identificou/,
+  );
+});
+
+test("pedido de permissão vai para o celular e a resposta volta ao canal", () => {
+  const { links, sent, ch } = setup();
+  const seen: string[] = [];
+  links.on("permission", (_id, r) => seen.push(r.requestId));
+  ch.receive({ type: "hello", sessionId: ID });
+  ch.receive({
+    type: "permission_request",
+    request_id: "abcde",
+    tool_name: "Bash",
+    description: "Roda os testes",
+    input_preview: '{"command":"npm test"}',
+  });
+  // ID fora do formato do Claude Code (5 letras, sem "l") é ignorado.
+  ch.receive({ type: "permission_request", request_id: "abcdl", tool_name: "Bash", description: "x", input_preview: "{}" });
+  assert.deepEqual(seen, ["abcde"]);
+  const p = links.info(ID).permissions;
+  assert.equal(p.length, 1);
+  assert.equal(p[0].toolName, "Bash");
+  assert.equal(p[0].summary, "Roda os testes");
+  assert.equal(p[0].sessionId, `pc:${ID}`);
+  links.respond(ID, "abcde", true);
+  assert.deepEqual(sent.at(-1), { type: "verdict", request_id: "abcde", behavior: "allow" });
+  assert.equal(links.info(ID).permissions.length, 0);
+  assert.throws(() => links.respond(ID, "abcde", false), /já respondido/);
+});
+
+test("settle limpa pedidos respondidos no terminal, mas não um que acabou de chegar", () => {
+  const { links, ch } = setup();
+  ch.receive({ type: "hello", sessionId: ID });
+  ch.receive({ type: "permission_request", request_id: "abcde", tool_name: "Bash", description: "x", input_preview: "{}" });
+  links.settle(ID);
+  assert.equal(links.info(ID).permissions.length, 1);
+  const req = links.info(ID).permissions[0];
+  req.createdAt -= SETTLE_GRACE_MS + 10; // mesmo objeto guardado no mapa
+  links.settle(ID);
+  assert.equal(links.info(ID).permissions.length, 0);
+});
+
+test("um canal novo para a mesma sessão substitui o antigo sem ser derrubado por ele", () => {
+  const links = new ChannelLinks();
+  const a: ToChannel[] = [];
+  const b: ToChannel[] = [];
+  const ca = links.attach((m) => a.push(m));
+  const cb = links.attach((m) => b.push(m));
+  ca.receive({ type: "hello", sessionId: ID });
+  cb.receive({ type: "hello", sessionId: ID });
+  ca.close();
+  assert.equal(links.isLinked(ID), true);
+  links.send(ID, "oi");
+  assert.equal(a.length, 0);
+  assert.equal(b.length, 1);
+});
+
+test("localBridgeUrl usa o loopback quando o bridge escuta em todas as interfaces", () => {
+  assert.equal(localBridgeUrl({ host: "0.0.0.0", port: 8787 }), "ws://127.0.0.1:8787/channel");
+  assert.equal(localBridgeUrl({ host: "::", port: 1 }), "ws://127.0.0.1:1/channel");
+  assert.equal(localBridgeUrl({ host: "100.64.0.1", port: 2 }), "ws://100.64.0.1:2/channel");
+  assert.equal(localBridgeUrl({ host: "::1", port: 3 }), "ws://[::1]:3/channel");
+});

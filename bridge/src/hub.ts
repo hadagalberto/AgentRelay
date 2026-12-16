@@ -313,7 +313,10 @@ export class Hub extends EventEmitter {
       // Mostra o histórico antes das mensagens novas.
       const old = await provider.loadTranscript(account, params.resumeNativeId).catch(() => []);
       for (const ev of old) this.push(session, { ...ev, id: "", ts: 0 }, false);
-      this.push(session, { kind: "system", text: "Sessão retomada pelo AgentRelay" } as ChatEvent);
+      const text = params.fork
+        ? "Cópia da sessão do PC: a original continua aberta lá, sem as mensagens daqui"
+        : "Sessão retomada pelo AgentRelay";
+      this.push(session, { kind: "system", text } as ChatEvent);
     }
     if (params.prompt) this.push(session, { kind: "user", text: params.prompt } as ChatEvent);
 
