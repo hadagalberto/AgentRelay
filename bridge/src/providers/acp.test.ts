@@ -17,7 +17,12 @@ const provider = new AcpProvider({
 });
 after(() => {
   provider.dispose();
-  rmSync(dir, { recursive: true, force: true });
+  // No Windows o processo filho pode levar um instante para soltar a pasta.
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    /* limpeza de pasta temporária é best effort */
+  }
 });
 const account: AccountConfig = { id: "oc", name: "Fake", provider: "fake" };
 
