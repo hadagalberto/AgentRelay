@@ -1,8 +1,8 @@
 // Tipos compartilhados entre o hub, os providers e o protocolo WebSocket.
-// O app Android só conhece estes formatos normalizados, então um provider novo
-// (Codex, opencode...) só precisa traduzir o que o CLI dele emite para cá.
+// O app Android só conhece estes formatos normalizados, então cada provider (Claude Code,
+// Codex, opencode, Antigravity...) só precisa traduzir o que o CLI dele emite para cá.
 
-export type ProviderKind = "claude" | "codex" | "opencode" | (string & {});
+export type ProviderKind = "claude" | "codex" | "opencode" | "antigravity" | (string & {});
 
 export interface AccountConfig {
   /** Identificador curto e estável, ex.: "pessoal", "trabalho". */
@@ -12,17 +12,21 @@ export interface AccountConfig {
   /** Qual CLI/agente esta conta usa. */
   provider: ProviderKind;
   /**
-   * Pasta de perfil da conta. Para o Claude é o CLAUDE_CONFIG_DIR
-   * (vazio/omitido = ~/.claude padrão). Para o Codex seria o CODEX_HOME.
+   * Pasta de perfil da conta (login e histórico). Claude: CLAUDE_CONFIG_DIR (padrão ~/.claude).
+   * Codex: CODEX_HOME (padrão ~/.codex). opencode: XDG_DATA_HOME (padrão ~/.local/share).
+   * Antigravity: não tem (o login fica no chaveiro do sistema, um por computador).
    */
   profileDir?: string;
+  /** Executável do CLI, quando não está no PATH (ex.: caminho completo do agy.exe no Windows). */
+  command?: string;
   /** Cor (hex) para identificar a conta no app. */
   color?: string;
   /** Modelo padrão para novas sessões desta conta. */
   defaultModel?: string;
   /**
-   * Mantém ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN do ambiente (cobrança por API).
-   * Padrão false: as variáveis são removidas para usar o login da assinatura.
+   * Mantém as chaves de API do ambiente (cobrança por API): ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN
+   * e, para Codex/opencode/Antigravity, também OPENAI_API_KEY/CODEX_API_KEY/GEMINI_API_KEY/GOOGLE_API_KEY.
+   * Padrão false: as variáveis são removidas para usar o login do próprio CLI.
    */
   useApiKey?: boolean;
   /**
@@ -192,4 +196,6 @@ export interface AgentProvider {
   ): Promise<TranscriptFollow>;
   /** Inicia (ou retoma) uma sessão viva. */
   start(account: AccountConfig, params: StartParams, sink: SessionSink): LiveRun;
+  /** Encerra processos auxiliares (leitores de histórico) ao desligar o bridge. */
+  dispose?(): void | Promise<void>;
 }

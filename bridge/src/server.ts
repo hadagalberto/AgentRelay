@@ -11,7 +11,9 @@ import { CONFIG_PATH, type BridgeConfig } from "./config.js";
 import { Hub } from "./hub.js";
 import { ChannelLinks, type FromChannel } from "./links.js";
 import { sameProfileDir } from "./owners.js";
+import { ANTIGRAVITY, AcpProvider, OPENCODE } from "./providers/acp.js";
 import { ClaudeProvider } from "./providers/claude.js";
+import { CodexProvider } from "./providers/codex.js";
 import { discoverEndpoints, pairingLink, tailscaleServeOff, type Endpoint } from "./remote.js";
 import type { AgentProvider, PermissionMode } from "./types.js";
 
@@ -39,9 +41,10 @@ function isLocalPeer(remote?: string, local?: string) {
 }
 
 export function startServer(cfg: BridgeConfig) {
-  // Registre aqui novos providers (Codex, opencode...) quando forem implementados.
+  // Um provider por CLI. Os que falam ACP (Agent Client Protocol) só precisam de uma AcpAgentSpec.
   const providers = new Map<string, AgentProvider>();
-  for (const p of [new ClaudeProvider()]) providers.set(p.kind, p);
+  for (const p of [new ClaudeProvider(), new CodexProvider(), new AcpProvider(OPENCODE), new AcpProvider(ANTIGRAVITY)])
+    providers.set(p.kind, p);
 
   const hub = new Hub(cfg, providers);
   const links = new ChannelLinks();
@@ -347,6 +350,8 @@ export function startServer(cfg: BridgeConfig) {
     clearRuntime();
     for (const ws of channelWss.clients) ws.close();
     channelWss.close();
+    // Fecha os leitores auxiliares antes de sair (o process.exit abaixo não espera nada).
+    await Promise.all([...providers.values()].map((p) => p.dispose?.()));
     if (cfg.tailscale.serve) await tailscaleServeOff();
     wss.close();
     http.close();

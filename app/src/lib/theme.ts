@@ -150,6 +150,7 @@ export const providerLabel: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "opencode",
+  antigravity: "Antigravity",
 };
 
 export function timeAgo(ts: number) {

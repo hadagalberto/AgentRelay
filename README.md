@@ -69,7 +69,7 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 │  agentrelay (Node.js bridge)               │            │  AgentRelay    │
 │   ├─ "personal" account → Claude Agent SDK │  WebSocket │  • one list    │
 │   ├─ "work" account     → Claude Agent SDK ├────────────┤  • chat        │
-│   └─ more providers (Codex, opencode…)     │ Tailscale  │  • approvals   │
+│   └─ Codex · opencode · Antigravity        │ Tailscale  │  • approvals   │
 │      each account = its own profile dir    │  or LAN    │  • history     │
 └────────────────────────────────────────────┘            └────────────────┘
 ```
@@ -131,7 +131,7 @@ Download the APK from the [latest release](https://github.com/hadagalberto/Agent
 | `agentrelay start [--port N] [--host H]` | Starts the server and shows the QR code |
 | `agentrelay pair [--rotate]` | Shows the QR code again (`--rotate` issues a new token) |
 | `agentrelay accounts` | Lists accounts and their sign-in status |
-| `agentrelay account add [name] [--dir path] [--default]` | Adds an account (`--default` uses `~/.claude`) |
+| `agentrelay account add [name] [--provider p] [--dir path] [--default] [--command exe]` | Adds an account. `--provider` is `claude` (default), `codex`, `opencode` or `antigravity`; `--default` uses the CLI's default folder |
 | `agentrelay account remove <id>` | Removes an account from AgentRelay (keeps its Claude profile) |
 | `agentrelay account sources [id] [origins]` | Shows which app wrote each session, or assigns origins (`cli`, `claude-desktop`, `claude-vscode`) to an account |
 | `agentrelay login <id>` | Signs in to an account (opens the browser) |
@@ -144,16 +144,38 @@ New accounts live in `~/.claude-<id>`. If you already run a second account with 
 
 Claude Desktop and the CLI write history to `~/.claude/projects` even when logged into different accounts. If one account runs in Desktop and another in the CLI, tell AgentRelay which is which: `agentrelay account sources personal claude-desktop`. Sessions started from the app always keep the account you picked.
 
+### Codex, opencode and Antigravity
+
+Install the CLI and sign in as usual; `agentrelay setup` offers every agent it finds. To add one by hand:
+
+```bash
+agentrelay account add "Codex" --provider codex           # uses ~/.codex
+agentrelay account add "Codex Work" --provider codex      # second account in ~/.codex-work
+agentrelay account add "opencode" --provider opencode
+agentrelay account add "Antigravity" --provider antigravity
+agentrelay login <id>                                     # runs the CLI's own sign-in with the right profile
+```
+
+| Agent | How the bridge talks to it | One profile per account |
+| --- | --- | --- |
+| Codex | `codex app-server` (same JSON-RPC protocol as the VS Code extension) | `CODEX_HOME` (default `~/.codex`) |
+| opencode | `opencode acp` ([Agent Client Protocol](https://agentclientprotocol.com)) | `XDG_DATA_HOME` (default `~/.local/share`); config stays shared |
+| Antigravity | `agy acp` (Agent Client Protocol) | Not available: the sign-in lives in the OS keychain, one per computer |
+
+The app's permission modes map to each agent: for Codex, *Ask* = `untrusted`, *Accept edits* = `on-request` in `workspace-write`, *Plan* = read-only sandbox, *No questions* = `never` with full access. For ACP agents, *Plan* switches to the agent's plan mode, and *Accept edits* / *No questions* answer the agent's permission prompts for you. Codex sessions opened in the terminal or VS Code can be followed live; for opencode and Antigravity the history opens as a snapshot. If a CLI is not on the `PATH` (e.g. `agy.exe` on Windows), pass `--command <full path>`.
+
 ## Configuration
 
 The config lives in `~/.agentrelay/config.json` (override with `--config` or the `AGENTRELAY_CONFIG` environment variable). The CLI manages it for you, but it is plain JSON; see [`bridge/config.example.json`](bridge/config.example.json).
 
 | Field | Description |
 | --- | --- |
-| `accounts[].profileDir` | Account profile folder (`CLAUDE_CONFIG_DIR`). Empty means `~/.claude` |
+| `accounts[].provider` | `claude`, `codex`, `opencode` or `antigravity` |
+| `accounts[].profileDir` | Account profile folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or opencode's `XDG_DATA_HOME`). Empty means the CLI's default |
+| `accounts[].command` | Path to the CLI executable when it is not on the `PATH` |
 | `accounts[].color` | Account colour in the app |
 | `accounts[].defaultModel` | Default model for new sessions |
-| `accounts[].useApiKey` | `true` keeps `ANTHROPIC_API_KEY` from the environment (API billing). By default it is removed so the subscription is used |
+| `accounts[].useApiKey` | `true` keeps API keys from the environment (`ANTHROPIC_API_KEY`, and for Codex/opencode/Antigravity also `OPENAI_API_KEY`/`CODEX_API_KEY`/`GEMINI_API_KEY`/`GOOGLE_API_KEY`) for API billing. By default they are removed so the CLI's own login is used |
 | `projects` | Favourite folders offered when you create a session |
 | `defaultPermissionMode` | `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` |
 | `tailscale.enabled` | `"auto"` (use it if running), `true` or `false` |
@@ -189,9 +211,9 @@ Without Tailscale, the app works on the same Wi-Fi network using the computer's 
 | Agent | Status |
 | --- | --- |
 | Claude Code (via Claude Agent SDK) | ✅ Supported |
-| OpenAI Codex | 🗺️ Planned (`codex app-server` or `@openai/codex-sdk`, one `CODEX_HOME` per account) |
-| opencode | 🗺️ Planned (`opencode serve` HTTP + SSE API) |
-| Antigravity | 🗺️ Planned |
+| OpenAI Codex (via `codex app-server`) | ✅ Supported, one `CODEX_HOME` per account |
+| opencode (via ACP) | ✅ Supported |
+| Antigravity CLI (via ACP) | ✅ Supported, one account per computer |
 
 Also on the roadmap:
 
@@ -215,7 +237,7 @@ interface AgentProvider {
 }
 ```
 
-The app only understands the normalized events (`ChatEvent`, `PermissionRequest`), so a new provider shows up in the app with no app changes. Register it in `startServer` ([`bridge/src/server.ts`](bridge/src/server.ts)) and set `"provider": "<kind>"` on the account.
+The app only understands the normalized events (`ChatEvent`, `PermissionRequest`), so a new provider shows up in the app with no app changes. Agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) only need an `AcpAgentSpec` (command, arguments and profile environment) in [`bridge/src/providers/acp.ts`](bridge/src/providers/acp.ts). Register it in `startServer` ([`bridge/src/server.ts`](bridge/src/server.ts)) and set `"provider": "<kind>"` on the account.
 
 ## Development
 

@@ -322,6 +322,8 @@ export class Hub extends EventEmitter {
     if (params.resumeNativeId) {
       // Mostra o histórico antes das mensagens novas.
       const old = await provider.loadTranscript(account, params.resumeNativeId).catch(() => []);
+      // Fechada enquanto o histórico carregava: não inicia o agente sem sessão para controlá-lo.
+      if (this.sessions.get(id) !== session) throw new Error("Sessão encerrada antes de iniciar");
       for (const ev of old) this.push(session, { ...ev, id: "", ts: 0 }, false);
       const text = params.fork
         ? "Cópia da sessão do PC: a original continua aberta lá, sem as mensagens daqui"

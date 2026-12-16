@@ -65,6 +65,15 @@ export function expandHome(p: string | undefined): string | undefined {
   return resolve(p);
 }
 
+/**
+ * Executável de uma conta: expande só `~/` e `~\\` (pasta pessoal). Nomes simples ("codex",
+ * "~helper") ficam como estão, para o sistema procurar no PATH.
+ */
+export function expandCommand(cmd: string | undefined): string | undefined {
+  if (!cmd) return cmd;
+  return cmd.startsWith("~/") || cmd.startsWith("~\\") ? resolve(homedir(), cmd.slice(2)) : cmd;
+}
+
 export function configExists() {
   return existsSync(CONFIG_PATH);
 }
@@ -85,6 +94,7 @@ function readConfig(): { cfg: BridgeConfig; hadToken: boolean } {
     if (!a.id || ids.has(a.id)) throw new Error(`Conta com id vazio ou repetido: "${a.id}" em ${CONFIG_PATH}`);
     ids.add(a.id);
     a.profileDir = expandHome(a.profileDir);
+    a.command = expandCommand(a.command);
   }
   cfg.projects = cfg.projects.map((p) => ({ ...p, path: expandHome(p.path)! }));
   return { cfg, hadToken };

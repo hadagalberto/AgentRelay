@@ -189,7 +189,10 @@ test("JsonlTail entrega um arquivo grande aos poucos, sem perder linhas", () => 
   assert.ok(got.length > 0 && got.length < total, "primeira consulta deve trazer só uma parte");
   for (let k = 0; k < 5; k++) tail.poll();
   assert.equal(got.length, total);
-  assert.deepEqual(got.map((l: any) => l.i), Array.from({ length: total }, (_, i) => i));
+  assert.deepEqual(
+    got.map((l: any) => l.i),
+    Array.from({ length: total }, (_, i) => i),
+  );
 });
 
 test("mensagens do celular pelo canal aparecem como do usuário, sem a tag", () => {
