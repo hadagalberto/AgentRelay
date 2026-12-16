@@ -53,7 +53,8 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 - **Full chat.** Send prompts, follow tool calls and results as they stream, and interrupt the agent.
 - **Approvals on your phone.** When the agent wants to run a command or edit a file, you allow, deny or "always allow" from a notification card. The agent's multiple-choice questions and plan approvals work too.
 - **Permission modes and models.** Switch between `default`, `acceptEdits`, `plan`, `auto` and `bypassPermissions`, and change the model mid-session.
-- **Live view of terminal and desktop sessions.** Sessions you started in the terminal or in a desktop app show up in History with a **live** badge (**ao vivo** in the app, whose UI is in Portuguese for now) when they had activity in the last 2 minutes. Open one to follow it in real time (read-only), or tap **Take over** (**Assumir**) to continue it from your phone.
+- **Live view of terminal and desktop sessions.** Sessions you started in the terminal or in a desktop app show up in History with a **live** badge (**ao vivo** in the app, whose UI is in Portuguese for now) when they had activity in the last 2 minutes. Open one to follow it in real time, or keep going from your phone without stopping the computer (see below).
+- **Continue from your phone without stopping the computer.** Start Claude Code with `agentrelay claude` instead of `claude`: the session keeps running in the terminal, and the app sends messages and answers permission prompts in that same conversation (whoever answers first, computer or phone, wins). For sessions opened another way, such as in Claude Desktop, **Continue in a copy** (**Continuar numa cópia**) continues a copy of the conversation and leaves the original untouched.
 - **History and resume.** Browse sessions already on disk for each account, including the ones you opened in the terminal or a desktop app, read the transcript and continue them from the phone.
 - **Dark and light themes.** A clean, native look with a dark theme by default, a light theme, or following the system.
 - **Windows, macOS and Linux.** The bridge is tested on all three in CI.
@@ -77,7 +78,24 @@ Official mobile apps only see one account at a time. AgentRelay is built for peo
 - The **app** (React Native + Expo) connects to one or more bridges over an authenticated WebSocket and merges all sessions into one view.
 - The protocol between them only knows normalized events (messages, tool calls, permission requests), which is what lets new agent CLIs plug in without changes to the app.
 
-> Following a terminal or desktop session is read-only: the bridge reads its transcript file and never writes to it. **Take over** continues the conversation from the phone as a new continuation, so close the original terminal or desktop window first to avoid two copies running side by side.
+> Following a terminal or desktop session only reads its transcript file; the bridge never writes to it. To write into a running session, it must have been opened with `agentrelay claude` (below). Otherwise, **Continue in a copy** continues a copy (new ID) without touching the original, and **Take over** (**Assumir**) continues the same conversation from the phone, so close the terminal or desktop window first.
+
+### Continue from your phone without stopping the computer (`agentrelay claude`)
+
+This uses [Claude Code channels](https://code.claude.com/docs/en/channels), a research preview feature. With the bridge running, start Claude Code like this:
+
+```bash
+agentrelay claude                    # single account
+agentrelay claude work               # pick the account
+agentrelay claude work -- --resume <id>   # arguments after -- go to claude
+```
+
+AgentRelay starts `claude` with the channel MCP server for that session only (your `~/.claude.json` is not changed). On the first screen, accept the "development channels" warning with **I am using this for local development**: third-party channels are not on Anthropic's approved list yet. In the app the session shows a phone icon in History, and its screen gets a message box plus the terminal's permission prompts.
+
+Requirements and limits:
+- A recent Claude Code signed in with claude.ai (Pro and Max work out of the box) or a Console API key. On Team and Enterprise plans an organization Owner must [enable channels](https://code.claude.com/docs/en/channels#enterprise-controls); until then Claude Code warns at startup and the phone's message never shows up in the conversation. Not available on Bedrock, Vertex or Foundry.
+- Works for Claude Code in the terminal. Claude Desktop does not load channels: use **Continue in a copy**.
+- `/clear` gives the session a new ID and the phone loses the link: reopen it with `agentrelay claude -- --resume`.
 
 ## Quick start
 
@@ -117,6 +135,7 @@ Download the APK from the [latest release](https://github.com/hadagalberto/Agent
 | `agentrelay account remove <id>` | Removes an account from AgentRelay (keeps its Claude profile) |
 | `agentrelay account sources [id] [origins]` | Shows which app wrote each session, or assigns origins (`cli`, `claude-desktop`, `claude-vscode`) to an account |
 | `agentrelay login <id>` | Signs in to an account (opens the browser) |
+| `agentrelay claude [account] [-- args]` | Opens Claude Code in the terminal linked to the phone: the app chats and answers prompts in that session without stopping it |
 | `agentrelay project add <folder>` / `remove <folder>` | Manages folder shortcuts shown in the app |
 | `agentrelay --config <file>` | Uses another config file |
 | `agentrelay --version` / `--help` | Version and help |

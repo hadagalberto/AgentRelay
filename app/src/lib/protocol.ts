@@ -75,10 +75,22 @@ export interface HistoryItem {
   active?: boolean;
   /** App que gravou a sessão (entrypoint do Claude: "cli", "claude-desktop"...). */
   source?: string;
+  /** Aberta no PC com `agentrelay claude`: o celular conversa nela sem parar o terminal. */
+  linked?: boolean;
+}
+
+/** Sessão aberta no PC com o canal do AgentRelay (`agentrelay claude`). */
+export interface PcLink {
+  linked: boolean;
+  /** Pedidos de permissão abertos no terminal que o celular também pode responder. */
+  permissions: PermissionRequest[];
+  /** Terminal ligado agora; volta nas ações para não irem a outro que abriu a mesma sessão. */
+  linkId?: string;
 }
 
 export interface HelloData {
-  server: { name: string; version: string; platform: string };
+  /** `features`: o que o bridge sabe fazer ("fork", "pc_link"). Bridges antigos não mandam. */
+  server: { name: string; version: string; platform: string; features?: string[] };
   accounts: Account[];
   projects: Project[];
   sessions: SessionInfo[];
@@ -97,7 +109,11 @@ export type ServerPush =
   | { type: "event"; sessionId: string; event: ChatEvent }
   | { type: "permission"; request: PermissionRequest; session: SessionInfo }
   /** `reset`: a transcrição foi recriada no PC e `events` substitui tudo o que veio antes. */
-  | { type: "follow_event"; accountId: string; nativeId: string; events: ChatEvent[]; reset?: boolean };
+  | { type: "follow_event"; accountId: string; nativeId: string; events: ChatEvent[]; reset?: boolean }
+  /** Ligação de uma sessão do PC com o canal mudou (ou a lista de pedidos dela). */
+  | ({ type: "pc_link"; nativeId: string } & PcLink)
+  /** Pedido de permissão novo numa sessão do PC ligada pelo canal. */
+  | { type: "pc_permission"; nativeId: string; request: PermissionRequest };
 
 export const PERMISSION_MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "default", label: "Perguntar", hint: "Pede aprovação para editar e rodar comandos" },

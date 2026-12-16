@@ -55,6 +55,24 @@ export function notifyPermission(
   }).catch(() => undefined);
 }
 
+/**
+ * Pedido de permissão numa sessão aberta no terminal do PC com `agentrelay claude`.
+ * `key` só serve para não avisar quando a tela dessa sessão está aberta: a notificação não
+ * leva `data.key`, porque a sessão do PC não tem tela de sessão do app para abrir.
+ */
+export function notifyPcPermission(key: string, req: PermissionRequest, hostName: string, visible: boolean) {
+  if (!ready || (visible && AppState.currentState === "active")) return;
+  Notifications.scheduleNotificationAsync({
+    content: {
+      title: `🔐 ${hostName} · sessão no terminal`,
+      body: `Quer usar ${req.toolName}: ${req.summary}`,
+      data: { pc: key },
+      ...(Platform.OS === "android" ? { channelId: "permissions" } : {}),
+    },
+    trigger: null,
+  }).catch(() => undefined);
+}
+
 export function notifyTurnDone(key: string, session: SessionInfo, accountName?: string) {
   if (!ready || AppState.currentState === "active") return;
   Notifications.scheduleNotificationAsync({

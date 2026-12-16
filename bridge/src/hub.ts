@@ -204,6 +204,12 @@ export class Hub extends EventEmitter {
     return best && !sameProfileDir(best, own) ? { ...a, profileDir: best } : a;
   }
 
+  /** Pasta de perfil da transcrição que o app lê para esta sessão (só Claude). */
+  transcriptProfileDir(accountId: string, nativeId: string): string | undefined {
+    const a = this.account(accountId);
+    return a.provider === "claude" ? claudeProfileDir(this.withSessionDir(a, nativeId)) : undefined;
+  }
+
   async transcript(accountId: string, nativeId: string) {
     const a = this.account(accountId);
     return this.provider(a).loadTranscript(this.withSessionDir(a, nativeId), nativeId);
@@ -272,6 +278,9 @@ export class Hub extends EventEmitter {
     const account = this.account(accountId);
     const provider = this.provider(account);
     if (!existsSync(params.cwd) || !statSync(params.cwd).isDirectory()) throw new Error(`Pasta não existe no PC: ${params.cwd}`);
+    // Só o Claude Code sabe continuar numa cópia (forkSession); nos outros, retomar seria a mesma sessão.
+    if (params.fork && account.provider !== "claude")
+      throw new Error(`Continuar numa cópia ainda não funciona com ${account.provider}. Feche a sessão no PC e use Assumir.`);
 
     const now = Date.now();
     const id = randomUUID();
@@ -299,7 +308,8 @@ export class Hub extends EventEmitter {
     if (params.resumeNativeId && account.provider === "claude") {
       // Sessão gravada na pasta de outra conta: copia para a pasta desta antes de retomar.
       const from = this.withSessionDir(account, params.resumeNativeId);
-      if (from !== account) {
+      // Na cópia, a pasta desta conta não é tocada se já tiver a sessão: o PC pode estar usando ela.
+      if (from !== account && !(params.fork && findTranscriptFile(claudeProfileDir(account), params.resumeNativeId))) {
         try {
           importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId, true);
         } catch (e) {
@@ -313,7 +323,10 @@ export class Hub extends EventEmitter {
       // Mostra o histórico antes das mensagens novas.
       const old = await provider.loadTranscript(account, params.resumeNativeId).catch(() => []);
       for (const ev of old) this.push(session, { ...ev, id: "", ts: 0 }, false);
-      this.push(session, { kind: "system", text: "Sessão retomada pelo AgentRelay" } as ChatEvent);
+      const text = params.fork
+        ? "Cópia da sessão do PC: a original continua aberta lá, sem as mensagens daqui"
+        : "Sessão retomada pelo AgentRelay";
+      this.push(session, { kind: "system", text } as ChatEvent);
     }
     if (params.prompt) this.push(session, { kind: "user", text: params.prompt } as ChatEvent);
 

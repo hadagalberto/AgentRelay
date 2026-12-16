@@ -271,7 +271,7 @@ class DemoBridge {
     switch (type) {
       case "hello":
         return {
-          server: { name: DEMO_HOST.name, version: "demo", platform: "win32" },
+          server: { name: DEMO_HOST.name, version: "demo", platform: "win32", features: ["fork", "pc_link"] },
           accounts: ACCOUNTS,
           projects: PROJECTS,
           sessions: [...this.sessions.values()].map((s) => s.info),
@@ -294,10 +294,12 @@ class DemoBridge {
         const s = this.newSession(acc.id, String(m.cwd || PROJECTS[0].path), title, Date.now(), m.permissionMode || "default");
         if (type === "resume") {
           const past = HISTORY.find((h) => h.nativeId === m.nativeId);
-          // Mesma conversa, não uma cópia: some do Histórico enquanto estiver aberta no app.
-          s.info.nativeId = String(m.nativeId);
+          // Assumir: mesma conversa, some do Histórico enquanto estiver aberta no app.
+          // Cópia (fork): ID novo, a original continua no Histórico.
+          if (!m.fork) s.info.nativeId = String(m.nativeId);
           for (const e of transcriptFor(m.nativeId)) this.ev(s, e, e.ts);
-          if (past) s.info.title = past.title;
+          if (m.fork) this.ev(s, { kind: "system", text: "Cópia da sessão do PC: a original continua aberta lá, sem as mensagens daqui" });
+          if (past && !m.fork) s.info.title = past.title;
         }
         this.subs.get(sock)?.add(s.info.id);
         this.changed(s);
@@ -374,7 +376,19 @@ class DemoBridge {
         return transcriptFor(m.nativeId);
       case "follow":
         this.startFollow(sock, String(m.accountId), String(m.nativeId));
-        return { events: transcriptFor(m.nativeId) };
+        return { events: transcriptFor(m.nativeId), link: { linked: !!HISTORY.find((h) => h.nativeId === m.nativeId)?.linked, permissions: [] } };
+      case "pc_send": {
+        // Sessão "aberta no terminal com agentrelay claude": a mensagem aparece e o PC responde.
+        const h = HISTORY.find((x) => x.nativeId === m.nativeId);
+        if (!h?.linked) throw new Error("Esta sessão não está ligada ao AgentRelay no PC. Abra-a com: agentrelay claude");
+        const push = (kind: ChatEvent["kind"], text: string) =>
+          sock.push({ type: "follow_event", accountId: h.accountId, nativeId: h.nativeId, events: [{ id: `${h.nativeId}-pc-${++this.seq}`, ts: Date.now(), kind, text }] });
+        push("user", String(m.text ?? ""));
+        setTimeout(() => push("assistant", "Recebido do celular. Sigo daqui no terminal do PC."), 1500);
+        return null;
+      }
+      case "pc_permission":
+        return null;
       case "unfollow":
         this.stopFollow(sock, `${m.accountId}\n${m.nativeId}`);
         return true;
@@ -388,7 +402,7 @@ class DemoBridge {
 
 // Sessões abertas fora do app (terminal ou Desktop). updatedAt aqui é "há quanto tempo".
 const HISTORY: HistoryItem[] = [
-  { nativeId: "h-1", accountId: "trabalho", title: "Migrar autenticação para JWT", cwd: PROJECTS[0].path, gitBranch: "feat/jwt", updatedAt: 90_000, active: true },
+  { nativeId: "h-1", accountId: "trabalho", title: "Migrar autenticação para JWT", cwd: PROJECTS[0].path, gitBranch: "feat/jwt", updatedAt: 90_000, active: true, linked: true },
   { nativeId: "h-2", accountId: "pessoal", title: "Importar extrato do banco em CSV", cwd: PROJECTS[2].path, gitBranch: "main", updatedAt: 5 * 3600_000 },
   { nativeId: "h-3", accountId: "trabalho", title: "Ajustar layout do rodapé no celular", cwd: PROJECTS[1].path, gitBranch: "main", updatedAt: 26 * 3600_000 },
 ];
