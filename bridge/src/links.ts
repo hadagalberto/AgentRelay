@@ -128,8 +128,11 @@ export class ChannelLinks extends EventEmitter {
   info(nativeId: string): LinkInfo {
     const l = this.links.get(nativeId);
     if (!l) return { linked: false, permissions: [] };
-    this.prune(l);
-    return { linked: true, permissions: [...l.pending.values()], linkId: l.id };
+    const expired = this.prune(l);
+    const info: LinkInfo = { linked: true, permissions: [...l.pending.values()], linkId: l.id };
+    // Quem consultou recebe a lista já sem os vencidos; os outros apps ficam sabendo pelo change.
+    if (expired) this.emit("change", nativeId, info);
+    return info;
   }
 
   isLinked(nativeId: string) {
@@ -160,7 +163,7 @@ export class ChannelLinks extends EventEmitter {
   /** Responde, pelo celular, um pedido de permissão aberto no terminal. */
   respond(nativeId: string, requestId: string, allow: boolean, linkId?: string) {
     const l = this.current(nativeId, linkId, "A sessão não está mais ligada no PC");
-    if (this.prune(l)) this.emit("change", nativeId, this.info(nativeId));
+    this.info(nativeId); // poda os vencidos (e avisa os apps)
     if (!l.pending.has(requestId)) throw new Error("Pedido já respondido ou expirado");
     // Só tira o pedido da lista se o canal aceitou a resposta.
     l.send({ type: "verdict", request_id: requestId, behavior: allow ? "allow" : "deny" });

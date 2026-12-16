@@ -284,7 +284,7 @@ class HostConnection {
         break;
       case "pc_link":
         for (const [key, cb] of this.follows)
-          if (splitFollowKey(key)[1] === m.nativeId) cb.onLink?.({ linked: m.linked, permissions: m.permissions });
+          if (splitFollowKey(key)[1] === m.nativeId) cb.onLink?.({ linked: m.linked, permissions: m.permissions, linkId: m.linkId });
         break;
       case "pc_permission": {
         const key = sessionKey(hostId, `pc:${m.nativeId}`);
