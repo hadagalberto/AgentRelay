@@ -10,6 +10,7 @@ import { clearRuntime, writeRuntime } from "./channel.js";
 import { CONFIG_PATH, type BridgeConfig } from "./config.js";
 import { Hub } from "./hub.js";
 import { ChannelLinks, type FromChannel } from "./links.js";
+import { sameProfileDir } from "./owners.js";
 import { ClaudeProvider } from "./providers/claude.js";
 import { discoverEndpoints, pairingLink, tailscaleServeOff, type Endpoint } from "./remote.js";
 import type { AgentProvider, PermissionMode } from "./types.js";
@@ -107,6 +108,18 @@ export function startServer(cfg: BridgeConfig) {
   hub.on("removed", (sessionId) => broadcast({ type: "removed", sessionId }));
   hub.on("event", (sessionId, event) => broadcast({ type: "event", sessionId, event }, (c) => c.subs.has(sessionId)));
   hub.on("permission", (request, session) => broadcast({ type: "permission", request, session }));
+  /**
+   * O terminal ligado precisa usar a mesma pasta de perfil da transcrição que o app está lendo.
+   * Sem isso, quem lê uma versão da conversa mandaria texto para o terminal de outra.
+   */
+  const samePcCopy = (accountId: unknown, nativeId: string) => {
+    if (!accountId) return; // app antigo
+    const reading = hub.transcriptProfileDir(String(accountId), nativeId);
+    const linked = links.profileDir(nativeId);
+    if (reading && linked && !sameProfileDir(reading, linked))
+      throw new Error(`O terminal ligado usa outra pasta de perfil (${linked}) do que a conversa mostrada aqui (${reading}).`);
+  };
+
   links.on("change", (nativeId, info) => broadcast({ type: "pc_link", nativeId, ...info }));
   links.on("permission", (nativeId, request) => broadcast({ type: "pc_permission", nativeId, request }));
 
@@ -231,8 +244,16 @@ export function startServer(cfg: BridgeConfig) {
     },
     // Sessão aberta no PC com `agentrelay claude`: conversa sem parar o terminal.
     pc_link: (_c, m) => links.info(String(m.nativeId ?? "")),
-    pc_send: (_c, m) => links.send(String(m.nativeId ?? ""), String(m.text ?? "")),
-    pc_permission: (_c, m) => links.respond(String(m.nativeId ?? ""), String(m.requestId ?? ""), !!m.allow),
+    pc_send: (_c, m) => {
+      const nativeId = String(m.nativeId ?? "");
+      samePcCopy(m.accountId, nativeId);
+      return links.send(nativeId, String(m.text ?? ""), m.linkId ? String(m.linkId) : undefined);
+    },
+    pc_permission: (_c, m) => {
+      const nativeId = String(m.nativeId ?? "");
+      samePcCopy(m.accountId, nativeId);
+      return links.respond(nativeId, String(m.requestId ?? ""), !!m.allow, m.linkId ? String(m.linkId) : undefined);
+    },
     subscribe: (c, m) => {
       const snap = hub.snapshot(m.sessionId, Number(m.afterId) || 0);
       c.subs.add(m.sessionId);

@@ -35,7 +35,10 @@ export default function Transcript() {
   const [sending, setSending] = useState(false);
   const online = useStore((s) => s.hostState[hostId]?.conn === "online");
   // Bridge antigo ignoraria o "fork" e assumiria a sessão original: só oferece a cópia se ele sabe fazer.
-  const canFork = useStore((s) => !!s.hostState[hostId]?.server?.features?.includes("fork"));
+  // Só com a conexão atual confirmada (hello): durante uma reconexão o bridge pode ser outro.
+  const canFork = useStore(
+    (s) => s.hostState[hostId]?.conn === "online" && !!s.hostState[hostId]?.server?.features?.includes("fork"),
+  );
   const setFocused = useStore((s) => s.setFocused);
   const insets = useSafeAreaInsets();
   const focusKey = sessionKey(hostId, `pc:${nativeId}`);
@@ -126,7 +129,7 @@ export default function Transcript() {
     if (!t) return;
     setSending(true);
     try {
-      await conn(hostId).call("pc_send", { nativeId, text: t });
+      await conn(hostId).call("pc_send", { accountId, nativeId, text: t, linkId: link.linkId });
       setText("");
     } catch (e: any) {
       Alert.alert("Não foi possível enviar", String(e?.message ?? e));
@@ -137,7 +140,7 @@ export default function Transcript() {
 
   const decide = async (requestId: string, allow: boolean) => {
     try {
-      await conn(hostId).call("pc_permission", { nativeId, requestId, allow });
+      await conn(hostId).call("pc_permission", { accountId, nativeId, requestId, allow, linkId: link.linkId });
     } catch (e: any) {
       Alert.alert("Não foi possível responder", String(e?.message ?? e));
     }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localBridgeUrl } from "./channel.js";
-import { ChannelLinks, type ToChannel } from "./links.js";
+import { ChannelLinks, PERMISSION_TTL_MS, type ToChannel } from "./links.js";
 
 const ID = "0e58e4dd-5594-41eb-8e7c-de06ae74347e";
 
@@ -110,4 +110,31 @@ test("resposta que o canal não aceitou mantém o pedido aberto", () => {
   assert.throws(() => links.respond(ID, "abcde", true), /fechando/);
   assert.equal(links.info(ID).permissions.length, 1);
   assert.throws(() => links.send(ID, "oi"), /fechando/);
+});
+
+test("ações com o linkId de um terminal substituído são recusadas, e ele não publica pedidos", () => {
+  const links = new ChannelLinks();
+  const a: ToChannel[] = [];
+  const b: ToChannel[] = [];
+  const ca = links.attach((m) => a.push(m));
+  ca.receive({ type: "hello", sessionId: ID });
+  const old = links.info(ID).linkId;
+  const cb = links.attach((m) => b.push(m));
+  cb.receive({ type: "hello", sessionId: ID });
+  const cur = links.info(ID).linkId;
+  assert.notEqual(old, cur);
+  assert.throws(() => links.send(ID, "oi", old), /Outro terminal/);
+  links.send(ID, "oi", cur);
+  assert.equal(b.length, 1);
+  assert.equal(a.length, 0);
+  ca.receive({ type: "permission_request", request_id: "abcde", tool_name: "Bash", description: "x", input_preview: "{}" });
+  assert.equal(links.info(ID).permissions.length, 0);
+});
+
+test("respond recusa um pedido vencido mesmo sem consulta antes", () => {
+  const { links, ch } = setup();
+  ch.receive({ type: "hello", sessionId: ID });
+  ch.receive({ type: "permission_request", request_id: "abcde", tool_name: "Bash", description: "x", input_preview: "{}" });
+  links.info(ID).permissions[0].createdAt -= PERMISSION_TTL_MS + 1;
+  assert.throws(() => links.respond(ID, "abcde", true), /expirado/);
 });

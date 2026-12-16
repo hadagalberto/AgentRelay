@@ -7,6 +7,7 @@
 //  - repassa ao celular os pedidos de permissão do terminal e devolve a resposta.
 // A sessão continua no terminal: quem responder primeiro (PC ou celular) vale.
 // Docs: https://code.claude.com/docs/en/channels-reference
+import { hostname } from "node:os";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -32,7 +33,8 @@ export function runtimePathFor(configPath: string) {
   const def = join(DATA_DIR, "config.json");
   if (sameProfileDir(configPath, def, process.platform === "win32" || process.platform === "darwin"))
     return join(DATA_DIR, "bridge.json");
-  return `${configPath}.bridge.json`;
+  // Um config numa pasta de rede pode ser usado por mais de um PC: um arquivo por máquina.
+  return `${configPath}.${hostname()}.bridge.json`;
 }
 
 export interface BridgeRuntime {

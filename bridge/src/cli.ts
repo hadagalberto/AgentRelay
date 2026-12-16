@@ -502,8 +502,12 @@ async function claudeCmd() {
   const cleanup = () => rmSync(mcpFile, { force: true });
 
   // As opções do canal vão por último: --dangerously-load-development-channels aceita uma lista e
-  // engoliria um prompt que viesse logo depois dela.
-  const claudeArgs = [...pos.slice(2), ...passthrough, "--mcp-config", mcpFile, "--dangerously-load-development-channels", `server:${CHANNEL_NAME}`];
+  // engoliria um prompt que viesse logo depois dela. Se o usuário passou um "--" para o Claude,
+  // elas entram antes dele (depois do "--" tudo vira texto).
+  const own = ["--mcp-config", mcpFile, "--dangerously-load-development-channels", `server:${CHANNEL_NAME}`];
+  const user = [...pos.slice(2), ...passthrough];
+  const sep = user.indexOf("--");
+  const claudeArgs = sep < 0 ? [...user, ...own] : [...user.slice(0, sep), ...own, ...user.slice(sep)];
   console.log(c.dim(`AgentRelay: abrindo o Claude Code (conta "${acc.name}") ligado ao celular.`));
   console.log(c.dim('Confirme o aviso "development channels" com "I am using this for local development".\n'));
   const child = spawn("claude", isWin ? claudeArgs.map(winQuote) : claudeArgs, {

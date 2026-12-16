@@ -84,6 +84,8 @@ export interface PcLink {
   linked: boolean;
   /** Pedidos de permissão abertos no terminal que o celular também pode responder. */
   permissions: PermissionRequest[];
+  /** Terminal ligado agora; volta nas ações para não irem a outro que abriu a mesma sessão. */
+  linkId?: string;
 }
 
 export interface HelloData {
