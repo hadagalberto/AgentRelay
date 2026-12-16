@@ -1,6 +1,8 @@
 // JSON-RPC 2.0 sobre stdin/stdout de um processo filho, uma mensagem JSON por linha.
 // É o transporte do `codex app-server` e dos agentes ACP (`opencode acp`, `agy acp`).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
 const isWin = process.platform === "win32";
 
@@ -31,9 +33,35 @@ export interface RpcOptions {
  * que passamos são fixos (nunca vêm do app), então o shell não abre brecha; o comando pode
  * ter espaços (ex.: caminho completo configurado na conta) e vai entre aspas, como os argumentos.
  */
+export function shellQuote(a: string) {
+  return isWin && /\s/.test(a) && !a.startsWith('"') ? `"${a}"` : a;
+}
+
+/**
+ * No Windows, o cmd.exe procura um nome simples primeiro na pasta atual (a pasta do projeto).
+ * Para um `claude.cmd` dentro do projeto não rodar no lugar do CLI da conta, resolvemos o
+ * nome pelo PATH antes. Fora do Windows o spawn já não olha a pasta atual.
+ */
+export function resolveCommand(command: string, env: Record<string, string | undefined> = process.env): string {
+  if (!isWin || isAbsolute(command) || /[\\/]/.test(command)) return command;
+  const path = env.PATH ?? env.Path ?? "";
+  const exts = /\.[a-z0-9]+$/i.test(command) ? [""] : (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  for (const dir of path.split(delimiter)) {
+    if (!dir || !isAbsolute(dir)) continue; // entradas relativas do PATH também apontariam para a pasta atual
+    for (const ext of exts) {
+      const full = join(dir, command + ext);
+      try {
+        if (existsSync(full) && statSync(full).isFile()) return full;
+      } catch {
+        /* sem acesso: tenta a próxima */
+      }
+    }
+  }
+  return command; // não achou: o erro de "comando não encontrado" explica
+}
+
 export function spawnCli(command: string, args: string[], opts: { env?: Record<string, string>; cwd?: string }) {
-  const quote = (a: string) => (isWin && /\s/.test(a) && !a.startsWith('"') ? `"${a}"` : a);
-  return spawn(quote(command), args.map(quote), {
+  return spawn(shellQuote(resolveCommand(command, opts.env)), args.map(shellQuote), {
     env: opts.env,
     cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
@@ -52,6 +80,7 @@ export class JsonRpcProcess {
   private notificationHandlers = new Set<NotificationHandler>();
   private exitHandlers = new Set<(err?: Error) => void>();
   private closedByUs = false;
+  private finish!: (err?: Error) => void;
   exitError?: Error;
   readonly exited: Promise<void>;
 
@@ -68,8 +97,6 @@ export class JsonRpcProcess {
     this.proc.stderr.on("data", (d: string) => {
       this.stderrTail = (this.stderrTail + d).slice(-4000);
     });
-    // Escrever num processo que já saiu gera EPIPE: o erro já é tratado em "exit".
-    this.proc.stdin.on("error", () => undefined);
     this.exited = new Promise((resolve) => {
       const done = (err?: Error) => {
         if (this.exitError) return; // "error" e "exit" podem chegar os dois
@@ -80,6 +107,7 @@ export class JsonRpcProcess {
         for (const h of this.exitHandlers) h(this.closedByUs ? undefined : this.exitError);
         resolve();
       };
+      this.finish = done;
       this.proc.on("error", (e: NodeJS.ErrnoException) =>
         done(
           new Error(
@@ -95,6 +123,13 @@ export class JsonRpcProcess {
           return done(new Error(`Não encontrei o comando "${command}". Instale o ${name} ou ajuste o caminho na conta.`));
         done();
       });
+    });
+    // Canal de escrita quebrado (EPIPE...): sem ele nenhuma resposta chega, então o transporte
+    // morre aqui, as requisições pendentes falham e o processo é encerrado.
+    this.proc.stdin.on("error", (e: Error) => {
+      if (this.exitError) return;
+      this.finish(new Error(`${name}: falha ao escrever no processo (${e.message})`));
+      this.proc.kill();
     });
   }
 
@@ -188,6 +223,8 @@ export class JsonRpcProcess {
   }
 
   private dispatch(msg: any) {
+    // `null`, números ou listas numa linha não são mensagens JSON-RPC.
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
     if (msg.method && msg.id !== undefined && msg.id !== null) {
       const reply = (body: Record<string, unknown>) => this.write({ id: msg.id, ...body });
       const h = this.requestHandler;
@@ -230,12 +267,13 @@ export class RpcPool {
 
   async use<T>(key: string, create: () => Promise<JsonRpcProcess>, fn: (p: JsonRpcProcess) => Promise<T>): Promise<T> {
     let e = this.entries.get(key);
-    if (e) {
-      const alive = await e.proc.then((p) => p.alive).catch(() => false);
-      if (!alive && this.entries.get(key) === e) {
-        this.entries.delete(key);
-        e = undefined;
-      }
+    // Relê o mapa depois de cada espera: outra chamada pode ter trocado o leitor morto.
+    while (e) {
+      const cur = e;
+      const alive = await cur.proc.then((p) => p.alive).catch(() => false);
+      if (alive) break;
+      if (this.entries.get(key) === cur) this.entries.delete(key);
+      e = this.entries.get(key);
     }
     if (!e) {
       const created = { proc: create(), busy: 0 } as { proc: Promise<JsonRpcProcess>; timer?: NodeJS.Timeout; busy: number };

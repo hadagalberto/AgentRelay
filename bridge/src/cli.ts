@@ -10,6 +10,7 @@ import {
   ACCOUNT_COLORS,
   CONFIG_PATH,
   configExists,
+  expandCommand,
   expandHome,
   loadConfig,
   loadConfigWithToken,
@@ -21,6 +22,7 @@ import {
 import { ANTIGRAVITY, OPENCODE, acpEnv } from "./providers/acp.js";
 import { claudeEnv, claudeProfileDir, readTranscriptSource } from "./providers/claude.js";
 import { codexEnv } from "./providers/codex.js";
+import { resolveCommand, shellQuote } from "./providers/jsonrpc.js";
 import { discoverEndpoints, tailscaleServeActive, tailscaleStatus } from "./remote.js";
 import { printPairing, startServer, VERSION } from "./server.js";
 import type { AccountConfig } from "./types.js";
@@ -124,8 +126,13 @@ const PROVIDERS: Record<string, ProviderCli> = {
   },
 };
 
+/** Só os providers conhecidos (nada herdado de Object.prototype, como "toString"). */
+function knownProvider(kind: string): ProviderCli | undefined {
+  return Object.hasOwn(PROVIDERS, kind) ? PROVIDERS[kind] : undefined;
+}
+
 function providerCli(kind: string): ProviderCli {
-  const p = PROVIDERS[kind];
+  const p = knownProvider(kind);
   if (!p) fail(`Provider desconhecido: "${kind}". Use: ${Object.keys(PROVIDERS).join(", ")}.`);
   return p;
 }
@@ -134,8 +141,14 @@ function cmdOf(a: AccountConfig) {
   return a.command || providerCli(a.provider).command;
 }
 
+/** Como `spawnSync`/`spawn` com shell no Windows: comando resolvido pelo PATH e argumentos entre aspas. */
+function cliArgs(command: string, args: string[], env?: Record<string, string>) {
+  return [shellQuote(resolveCommand(command, env ?? process.env)), args.map(shellQuote)] as const;
+}
+
 function hasCli(command: string): boolean {
-  const r = spawnSync(command, ["--version"], { encoding: "utf8", shell: isWin, timeout: 30_000 });
+  const [cmd, args] = cliArgs(command, ["--version"]);
+  const r = spawnSync(cmd, args, { encoding: "utf8", shell: isWin, timeout: 30_000 });
   return r.status === 0;
 }
 
@@ -163,8 +176,11 @@ function cliMissing(r: ReturnType<typeof spawnSync>) {
 
 function authStatus(account: AccountConfig): AuthInfo {
   const cli = providerCli(account.provider);
-  const run = (args: string[]) =>
-    spawnSync(cmdOf(account), args, { env: cli.env(account), encoding: "utf8", shell: isWin, timeout: 30_000 });
+  const env = cli.env(account);
+  const run = (args: string[]) => {
+    const [cmd, quoted] = cliArgs(cmdOf(account), args, env);
+    return spawnSync(cmd, quoted, { env, encoding: "utf8", shell: isWin, timeout: 30_000 });
+  };
   switch (account.provider) {
     case "claude": {
       const r = run(["auth", "status", "--json"]);
@@ -225,7 +241,9 @@ function login(account: AccountConfig): Promise<number> {
   if (account.profileDir) mkdirSync(account.profileDir, { recursive: true });
   console.log(c.cyan(`\nAbrindo o login da conta "${account.name}" (${cli.label})…`));
   return new Promise((res) => {
-    const child = spawn(cmdOf(account), cli.loginArgs, { env: cli.env(account), stdio: "inherit", shell: isWin });
+    const env = cli.env(account);
+    const [cmd, args] = cliArgs(cmdOf(account), cli.loginArgs, env);
+    const child = spawn(cmd, args, { env, stdio: "inherit", shell: isWin });
     child.on("error", (e) => {
       console.log(c.red(`Não consegui abrir \`${cmdOf(account)}\`: ${e.message}. Instale com: ${cli.install}`));
       res(1);
@@ -372,7 +390,15 @@ async function setupOther(cfg: BridgeConfig, kind: string) {
   const cli = PROVIDERS[kind];
   const mine = cfg.accounts.filter((a) => a.provider === kind);
   if (mine.length) {
-    for (const a of mine) console.log(`   • ${a.name} [${cli.label}] ${c.dim(displayDir(a))}`);
+    for (const a of mine) {
+      const auth = authStatus(a);
+      console.log(`   • ${a.name} [${cli.label}] ${c.dim(displayDir(a))}: ${describeAuth(auth)}`);
+      // Conta salva num setup interrompido antes do login: oferece concluir.
+      if (!auth.loggedIn && !auth.unknown && !auth.missing && (await confirm("     Fazer login agora?", true))) {
+        closePrompt();
+        await login(a);
+      }
+    }
     return;
   }
   const probe: AccountConfig = { id: "_", name: "_", provider: kind };
@@ -509,9 +535,10 @@ async function accounts() {
   const cfg = loadConfig();
   if (!cfg.accounts.length) return console.log("Nenhuma conta. Rode: agentrelay setup");
   for (const a of cfg.accounts) {
-    const auth = PROVIDERS[a.provider] ? describeAuth(authStatus(a)) : c.dim("(provider desconhecido)");
+    const known = !!knownProvider(a.provider);
+    const auth = known ? describeAuth(authStatus(a)) : c.dim("(provider desconhecido)");
     const src = a.sources?.length ? `  origens: ${a.sources.join(", ")}` : "";
-    const dir = PROVIDERS[a.provider] ? displayDir(a) : (a.profileDir ?? "");
+    const dir = known ? displayDir(a) : (a.profileDir ?? "");
     console.log(`• ${c.bold(a.id)}  ${a.name} [${a.provider}]  ${c.dim(dir)}${src}\n    ${auth}`);
   }
 }
@@ -531,6 +558,10 @@ async function accountAdd() {
   const id = explicitId ?? uniqueId(cfg, name.replace(prefix, "") || name);
   if (!cli.dirPrefix && str("dir"))
     fail(`O ${cli.label} não tem pasta por conta: o login fica no chaveiro do sistema, um por computador.`);
+  if (!cli.dirPrefix && sameKind.length)
+    fail(`Já existe uma conta do ${cli.label} ("${sameKind[0].id}"): o login dele é um só por computador.`);
+  if (provider === "claude" && str("command"))
+    fail("--command ainda não vale para o Claude Code: o bridge usa o Claude Agent SDK, que traz o próprio CLI.");
   // Claude: sem --dir, cada conta nova ganha a própria pasta (o setup já cuida da ~/.claude).
   // Codex/opencode: a primeira conta usa a pasta padrão do CLI, onde o login já costuma estar.
   const useDefault =
@@ -539,7 +570,7 @@ async function accountAdd() {
     (provider !== "claude" && !str("dir") && !sameKind.some((a) => sameDir(a.profileDir, undefined, provider)));
   const profileDir = useDefault ? undefined : (expandHome(str("dir")) ?? extraDir(provider, id));
   const acc: AccountConfig = { id, name, provider, profileDir, color: nextColor(cfg) };
-  if (str("command")) acc.command = str("command");
+  if (str("command")) acc.command = expandCommand(str("command"));
   const sources = parseSources(str("sources") ?? str("source"));
   if (sources?.length) acc.sources = sources;
   const autoDir = !useDefault && !str("dir");

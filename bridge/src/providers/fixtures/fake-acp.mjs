@@ -33,10 +33,13 @@ async function handle(m) {
   const p = m.params ?? {};
   switch (m.method) {
     case "initialize":
+      // Linhas JSON que não são mensagens: o cliente deve ignorar sem cair.
+      process.stdout.write("null\n[1]\n42\n");
       return { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } }, authMethods: [] };
     case "session/list":
       return { sessions: [{ sessionId: "s0", cwd: "/tmp/projeto", title: "Sessão antiga", updatedAt: "2026-12-01T10:00:00Z" }] };
     case "session/new":
+      if (process.env.FAKE_NO_MODES) return { sessionId: "s1" };
       return {
         sessionId: "s1",
         modes: {

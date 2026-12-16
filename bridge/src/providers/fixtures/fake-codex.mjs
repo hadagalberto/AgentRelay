@@ -167,7 +167,10 @@ async function handle(m) {
     case "turn/start": {
       if (p.approvalPolicy) policy = p.approvalPolicy;
       const turnId = `turn${++turnN}`;
-      setImmediate(() => runTurn(turnId, p.input?.[0]?.text ?? ""));
+      const text = p.input?.[0]?.text ?? "";
+      // "slowstart": o ID do turno demora a chegar (testa o "Parar" antes do ID).
+      if (text === "slowstart") await new Promise((r) => setTimeout(r, 300));
+      setImmediate(() => runTurn(turnId, text === "slowstart" ? "slow" : text));
       return { turn: { id: turnId, status: "inProgress", items: [] } };
     }
     case "turn/interrupt":

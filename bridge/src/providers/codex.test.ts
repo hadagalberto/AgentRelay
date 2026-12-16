@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { AccountConfig, ChatEvent, PermissionDecision, PermissionRequest, SessionStatus } from "../types.js";
+import type { AccountConfig, ChatEvent, LiveRun, PermissionDecision, PermissionRequest, SessionStatus } from "../types.js";
 import { CodexProvider, codexPolicy, normalizeCodexItem } from "./codex.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,6 +24,17 @@ const account: AccountConfig = {
   provider: "codex",
   profileDir: join(dir, "home"),
   command: process.execPath,
+};
+
+// Sessões abertas no teste fecham mesmo quando uma asserção falha (senão o processo filho segura o runner).
+const runs: LiveRun[] = [];
+afterEach(() => {
+  for (const r of runs.splice(0)) r.close();
+});
+const start: typeof provider.start = (...args) => {
+  const r = provider.start(...args);
+  runs.push(r);
+  return r;
 };
 
 const waitFor = async (cond: () => boolean, ms = 10_000) => {
@@ -137,7 +148,7 @@ test("acompanhar ao vivo entrega só os itens novos", async () => {
 
 test("sessão nova: turno simples, política inicial e fila", async () => {
   const s = makeSink();
-  const run = provider.start(account, { cwd: dir, prompt: "policy?", permissionMode: "default" }, s.sink);
+  const run = start(account, { cwd: dir, prompt: "policy?", permissionMode: "default" }, s.sink);
   await waitFor(() => s.events.some((e) => e.kind === "result"));
   assert.deepEqual(s.nativeIds, ["t1"]);
   assert.deepEqual(s.models, ["gpt-fake"]);
@@ -155,7 +166,7 @@ test("sessão nova: turno simples, política inicial e fila", async () => {
 
 test("aprovação de comando passa pelo app e volta ao Codex", async () => {
   const s = makeSink(() => ({ allow: true, always: true }));
-  const run = provider.start(account, { cwd: dir, prompt: "cmd" }, s.sink);
+  const run = start(account, { cwd: dir, prompt: "cmd" }, s.sink);
   await waitFor(() => s.events.some((e) => e.kind === "result"));
   assert.equal(s.asks.length, 1);
   assert.equal(s.asks[0].summary, "$ npm test");
@@ -169,7 +180,7 @@ test("aprovação de comando passa pelo app e volta ao Codex", async () => {
 
 test("perguntas ao usuário voltam com as respostas por id", async () => {
   const s = makeSink((r) => ({ allow: true, answers: { [r.questions[0].question]: "Verde" } }));
-  const run = provider.start(account, { cwd: dir, prompt: "pergunta" }, s.sink);
+  const run = start(account, { cwd: dir, prompt: "pergunta" }, s.sink);
   await waitFor(() => s.events.some((e) => e.kind === "result"));
   assert.equal(s.asks[0].questions?.[0].options.length, 2);
   assert.ok(s.events.some((e) => e.text === `resposta=${JSON.stringify({ cor: { answers: ["Verde"] } })}`));
@@ -178,7 +189,7 @@ test("perguntas ao usuário voltam com as respostas por id", async () => {
 
 test("interromper encerra o turno e retomar usa o id antigo", async () => {
   const s = makeSink();
-  const run = provider.start(account, { cwd: dir, resumeNativeId: "t0" }, s.sink);
+  const run = start(account, { cwd: dir, resumeNativeId: "t0" }, s.sink);
   await waitFor(() => s.status === "idle");
   assert.deepEqual(s.nativeIds, ["t0"]);
   run.send("slow");
@@ -193,7 +204,18 @@ test("interromper encerra o turno e retomar usa o id antigo", async () => {
 
 test("comando inexistente vira erro legível", async () => {
   const s = makeSink();
-  provider.start({ ...account, command: join(dir, "nao-existe") }, { cwd: dir, prompt: "oi" }, s.sink);
+  start({ ...account, command: join(dir, "nao-existe") }, { cwd: dir, prompt: "oi" }, s.sink);
   await waitFor(() => s.status === "error");
   assert.match(String(s.events.find((e) => e.kind === "error")?.text), /Não encontrei o comando|terminou/);
+});
+
+test("parar antes de o turno ter ID ainda interrompe", async () => {
+  const s = makeSink();
+  const run = start(account, { cwd: dir }, s.sink);
+  await waitFor(() => s.status === "idle");
+  run.send("slowstart");
+  await new Promise((r) => setTimeout(r, 50));
+  await run.interrupt();
+  await waitFor(() => s.events.some((e) => e.kind === "result"));
+  assert.equal(s.events.find((e) => e.kind === "result")?.text, "Turno interrompido");
 });

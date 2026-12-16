@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { AccountConfig, ChatEvent, PermissionDecision, PermissionRequest, SessionStatus } from "../types.js";
+import type { AccountConfig, ChatEvent, LiveRun, PermissionDecision, PermissionRequest, SessionStatus } from "../types.js";
 import { AcpAggregator, AcpProvider, OPENCODE, acpEnv, autoApproves, pickPermissionOption } from "./acp.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +20,17 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 const account: AccountConfig = { id: "oc", name: "Fake", provider: "fake" };
+
+// Sessões abertas no teste fecham mesmo quando uma asserção falha (senão o processo filho segura o runner).
+const runs: LiveRun[] = [];
+afterEach(() => {
+  for (const r of runs.splice(0)) r.close();
+});
+const start: typeof provider.start = (...args) => {
+  const r = provider.start(...args);
+  runs.push(r);
+  return r;
+};
 
 const waitFor = async (cond: () => boolean, ms = 10_000) => {
   const end = Date.now() + ms;
@@ -105,7 +116,10 @@ test("escolha da opção de permissão e aprovação automática", () => {
   assert.equal(pickPermissionOption(opts, true), "a1");
   assert.equal(pickPermissionOption(opts, true, true), "aa");
   assert.equal(pickPermissionOption(opts, false), "r1");
-  assert.equal(pickPermissionOption([{ optionId: "x", kind: "allow_always" }], true), "x");
+  // Nunca amplia o escopo: "uma vez" sem allow_once (ou negar sem reject_once) cancela.
+  assert.equal(pickPermissionOption([{ optionId: "x", kind: "allow_always" }], true), undefined);
+  assert.equal(pickPermissionOption([{ optionId: "x", kind: "reject_always" }], false), undefined);
+  assert.equal(pickPermissionOption([{ optionId: "o", kind: "allow_once" }], true, true), "o");
   assert.equal(pickPermissionOption([], false), undefined);
   assert.equal(autoApproves("bypassPermissions", "execute"), true);
   assert.equal(autoApproves("acceptEdits", "edit"), true);
@@ -139,7 +153,7 @@ test("histórico e transcrição via session/list e session/load", async () => {
 
 test("sessão nova: texto em pedaços vira uma mensagem, custo e modelo", async () => {
   const s = makeSink();
-  const run = provider.start(account, { cwd: dir, prompt: "oi" }, s.sink);
+  const run = start(account, { cwd: dir, prompt: "oi" }, s.sink);
   await waitFor(() => results(s) === 1);
   assert.deepEqual(s.nativeIds, ["s1"]);
   assert.deepEqual(s.models, ["fake/modelo-a"]);
@@ -167,7 +181,7 @@ test("sessão nova: texto em pedaços vira uma mensagem, custo e modelo", async 
 test("permissão: pergunta no app, respeita 'sempre' e a negação", async () => {
   let answer: PermissionDecision = { allow: true, always: true };
   const s = makeSink(() => answer);
-  const run = provider.start(account, { cwd: dir, prompt: "perm" }, s.sink);
+  const run = start(account, { cwd: dir, prompt: "perm" }, s.sink);
   await waitFor(() => results(s) === 1);
   assert.equal(s.asks.length, 1);
   assert.equal(s.asks[0].summary, "rm -rf build");
@@ -187,7 +201,7 @@ test("permissão: pergunta no app, respeita 'sempre' e a negação", async () =>
 
 test("aceitar edições aprova edição sozinho, mas ainda pergunta comandos", async () => {
   const s = makeSink();
-  const run = provider.start(account, { cwd: dir, prompt: "edit", permissionMode: "acceptEdits" }, s.sink);
+  const run = start(account, { cwd: dir, prompt: "edit", permissionMode: "acceptEdits" }, s.sink);
   await waitFor(() => results(s) === 1);
   assert.equal(s.asks.length, 0);
   run.send("perm");
@@ -198,7 +212,7 @@ test("aceitar edições aprova edição sozinho, mas ainda pergunta comandos", a
 
 test("retomar não repete o histórico; mensagens durante o turno entram na fila", async () => {
   const s = makeSink();
-  const run = provider.start(account, { cwd: dir, resumeNativeId: "s0" }, s.sink);
+  const run = start(account, { cwd: dir, resumeNativeId: "s0" }, s.sink);
   await waitFor(() => s.status === "idle");
   assert.deepEqual(s.nativeIds, ["s0"]);
   assert.equal(s.events.length, 0, "o histórico reenviado pelo session/load não volta como evento");
@@ -217,7 +231,25 @@ test("retomar não repete o histórico; mensagens durante o turno entram na fila
 
 test("agente que cai vira erro", async () => {
   const s = makeSink();
-  provider.start(account, { cwd: dir, prompt: "crash" }, s.sink);
+  start(account, { cwd: dir, prompt: "crash" }, s.sink);
   await waitFor(() => s.status === "error");
   assert.ok(s.events.some((e) => e.kind === "error"));
+});
+
+test("sem modo plano: não envia o pedido e recusa trocar para Planejar", async () => {
+  process.env.FAKE_NO_MODES = "1";
+  const s = makeSink();
+  let run: LiveRun;
+  try {
+    run = start(account, { cwd: dir, prompt: "oi", permissionMode: "plan" }, s.sink);
+  } finally {
+    delete process.env.FAKE_NO_MODES;
+  }
+  await waitFor(() => s.status === "idle");
+  assert.equal(results(s), 0, "o pedido não roda fora do modo plano");
+  assert.ok(s.events.some((e) => e.kind === "error" && /Planejar/.test(String(e.text))));
+  await assert.rejects(run.setPermissionMode!("plan"), /Planejar/);
+  await run.setPermissionMode!("default");
+  run.send("oi");
+  await waitFor(() => results(s) === 1);
 });

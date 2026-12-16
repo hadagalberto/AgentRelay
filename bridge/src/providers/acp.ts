@@ -219,13 +219,14 @@ async function openAgent(spec: AcpAgentSpec, account: AccountConfig, cwd?: strin
   }
 }
 
-/** Escolhe a opção do pedido de permissão que corresponde à decisão do app. */
+/**
+ * Escolhe a opção do pedido de permissão que corresponde à decisão do app. Nunca amplia o
+ * escopo: "permitir uma vez" sem `allow_once` (ou "negar" sem `reject_once`) não vira uma regra
+ * permanente; sem opção equivalente o pedido é cancelado. "Sempre" sem `allow_always` cai para
+ * uma vez só, que é mais restrito.
+ */
 export function pickPermissionOption(options: any[], allow: boolean, always?: boolean): string | undefined {
-  const order = allow
-    ? always
-      ? ["allow_always", "allow_once"]
-      : ["allow_once", "allow_always"]
-    : ["reject_once", "reject_always"];
+  const order = allow ? (always ? ["allow_always", "allow_once"] : ["allow_once"]) : ["reject_once"];
   for (const k of order) {
     const o = (options ?? []).find((x: any) => x?.kind === k);
     if (o) return String(o.optionId);
@@ -342,6 +343,7 @@ export class AcpProvider implements AgentProvider {
     let sessionId: string | undefined;
     let mode = params.permissionMode;
     let prompting = false;
+    let sessionReady = false; // sessão criada e modo/modelo aplicados
     let replaying = false; // session/load reenvia o histórico, que o hub já mostrou
     const queue: string[] = [];
     const permissions = new Set<AbortController>();
@@ -367,16 +369,19 @@ export class AcpProvider implements AgentProvider {
       }
     }
 
-    async function applyMode() {
-      if (!proc || !sessionId) return;
+    /** Aplica o modo pedido. Devolve false quando o agente não tem um modo equivalente. */
+    async function applyMode(): Promise<boolean> {
+      if (!proc || !sessionId) return false;
       const opt = modeOption();
       const list: { id: string; name?: string }[] = opt
         ? opt.options.map((o: any) => ({ id: o.value, name: o.name }))
         : (modes?.availableModes ?? []);
-      if (!list.length) return;
       const target = mode === "plan" ? list.find(isPlanMode)?.id : normalModeId;
+      // Sem modo plano no agente, "Planejar" não tem como valer: quem chamou avisa o usuário.
+      // Os outros modos são garantidos pelas respostas de permissão do próprio bridge.
+      if (!target) return mode !== "plan";
       const current = opt ? opt.currentValue : modes?.currentModeId;
-      if (!target || target === current) return;
+      if (target === current) return true;
       if (opt) {
         const r = await proc.request("session/set_config_option", { sessionId, configId: opt.id, value: target }, 30_000);
         if (Array.isArray(r?.configOptions)) configOptions = r.configOptions;
@@ -384,6 +389,7 @@ export class AcpProvider implements AgentProvider {
         await proc.request("session/set_mode", { sessionId, modeId: target }, 30_000);
         if (modes) modes.currentModeId = target;
       }
+      return true;
     }
 
     function reportModel() {
@@ -477,9 +483,20 @@ export class AcpProvider implements AgentProvider {
       const wanted = params.model ?? account.defaultModel;
       if (wanted) await setModel(wanted).catch((e) => sink.event({ kind: "error", text: `Modelo ${wanted}: ${e.message}` }));
       else reportModel();
-      await applyMode().catch(() => undefined);
-      if (params.prompt) prompt(params.prompt);
-      else sink.status("idle");
+      const applied = await applyMode().catch((e) => {
+        sink.event({ kind: "error", text: `Não consegui trocar o modo: ${e.message}` });
+        return false;
+      });
+      if (!applied && mode === "plan") {
+        // Não roda o pedido fora do modo plano: o usuário decide o que fazer.
+        queue.length = 0;
+        sink.event({
+          kind: "error",
+          text: `O ${spec.label} não entrou no modo Planejar; a mensagem não foi enviada. Troque o modo e envie de novo.`,
+        });
+      } else if (params.prompt) queue.unshift(params.prompt);
+      sessionReady = true;
+      pump();
     })();
     ready.catch((err) => {
       if (closed) return;
@@ -540,7 +557,12 @@ export class AcpProvider implements AgentProvider {
     function done() {
       prompting = false;
       abortPermissions();
-      if (closed || !proc?.alive) return;
+      pump();
+    }
+
+    /** Único caminho que envia prompts: um por vez, só com a sessão pronta. */
+    function pump() {
+      if (closed || !proc?.alive || !sessionReady || prompting) return;
       const next = queue.shift();
       if (next !== undefined) prompt(next);
       else sink.status("idle");
@@ -549,16 +571,8 @@ export class AcpProvider implements AgentProvider {
     return {
       send: (text) => {
         sink.status("running");
-        if (prompting || !sessionId) {
-          queue.push(text);
-          if (!sessionId)
-            ready.then(
-              () => {
-                if (!prompting && queue.length) prompt(queue.shift()!);
-              },
-              () => undefined,
-            );
-        } else prompt(text);
+        queue.push(text);
+        pump();
       },
       interrupt: async () => {
         queue.length = 0;
@@ -567,9 +581,18 @@ export class AcpProvider implements AgentProvider {
         if (proc && sessionId && prompting) proc.notify("session/cancel", { sessionId });
       },
       setPermissionMode: async (m) => {
-        const wasPlan = mode === "plan";
+        await ready;
+        const prev = mode;
         mode = m;
-        if (wasPlan || m === "plan") await ready.then(applyMode);
+        if (prev !== "plan" && m !== "plan") return; // os outros modos valem nas respostas de permissão
+        const ok = await applyMode().catch((e) => {
+          mode = prev;
+          throw e;
+        });
+        if (!ok) {
+          mode = prev;
+          throw new Error(`O ${spec.label} não tem modo Planejar`);
+        }
       },
       setModel: async (m) => {
         await ready;

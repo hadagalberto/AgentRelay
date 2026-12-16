@@ -274,7 +274,10 @@ export class CodexProvider implements AgentProvider {
     const items = await this.read(account, (p) => this.items(p, nativeId));
     const out: ChatEvent[] = [];
     let i = 0;
-    for (const { item } of items) for (const ev of normalizeCodexItem(item)) out.push({ ...ev, id: `h${i++}`, ts: 0 });
+    for (const { item } of items) {
+      if (item.status === "inProgress") continue; // ainda rodando: o resultado não existe
+      for (const ev of normalizeCodexItem(item)) out.push({ ...ev, id: `h${i++}`, ts: 0 });
+    }
     return out;
   }
 
@@ -296,18 +299,28 @@ export class CodexProvider implements AgentProvider {
     const poll = async () => {
       if (stopped) return;
       try {
-        // As mais recentes primeiro; para no primeiro item já visto.
-        const res = await this.read(account, (p) =>
-          p.request("thread/items/list", { threadId: nativeId, limit: 100, sortDirection: "desc" }, 30_000),
-        );
+        // As mais recentes primeiro, página por página, até achar um item já visto: assim um
+        // lote maior que uma página não perde os mais antigos.
         const fresh: any[] = [];
-        for (const e of res?.data ?? []) {
-          const it = e?.item;
-          if (!it?.id) continue;
-          if (seen.has(it.id)) break;
-          if (it.status === "inProgress") continue;
-          fresh.push(it);
-        }
+        let cursor: string | null | undefined;
+        let pages = 0;
+        let reachedSeen = false;
+        do {
+          const res = await this.read(account, (p) =>
+            p.request("thread/items/list", { threadId: nativeId, cursor, limit: 100, sortDirection: "desc" }, 30_000),
+          );
+          for (const e of res?.data ?? []) {
+            const it = e?.item;
+            if (!it?.id) continue;
+            if (seen.has(it.id)) {
+              reachedSeen = true;
+              break;
+            }
+            if (it.status === "inProgress") continue;
+            fresh.push(it);
+          }
+          cursor = res?.nextCursor;
+        } while (!reachedSeen && cursor && ++pages < 30);
         fresh.reverse();
         const evs: EventOut[] = [];
         for (const it of fresh) {
@@ -339,6 +352,8 @@ export class CodexProvider implements AgentProvider {
     let mode = params.permissionMode;
     let model = params.model ?? account.defaultModel;
     let policyDirty = false;
+    let sessionReady = false; // thread criada/retomada
+    let interruptRequested = false; // "Parar" chegou antes do ID do turno
     const queue: string[] = [];
     const announced = new Set<string>(); // ferramentas cuja linha "tool_use" já saiu
     const fileChanges = new Map<string, any>(); // itemId -> item, para descrever o pedido de aprovação
@@ -370,8 +385,9 @@ export class CodexProvider implements AgentProvider {
       if (!threadId) throw new Error("O Codex não devolveu o ID da sessão");
       sink.nativeId(threadId);
       if (res?.model) sink.model(res.model);
-      if (params.prompt) startTurn(params.prompt);
-      else sink.status("idle");
+      if (params.prompt) queue.unshift(params.prompt);
+      sessionReady = true;
+      pump();
     })();
     ready.catch((err) => {
       if (closed) return;
@@ -395,21 +411,36 @@ export class CodexProvider implements AgentProvider {
         policyDirty = false;
       }
       if (model) body.model = model;
+      const sentPolicy = !!body.approvalPolicy;
       sink.status("running");
       activeTurn = "pending";
       proc.request("turn/start", body, 60_000).then(
         (r) => {
-          if (activeTurn === "pending" && r?.turn?.id) activeTurn = r.turn.id;
+          if (activeTurn === "pending" && r?.turn?.id) gotTurnId(r.turn.id);
         },
         (err) => {
+          if (sentPolicy) policyDirty = true; // a política nova não chegou a valer: manda de novo
           activeTurn = undefined;
+          interruptRequested = false;
+          // Processo morto ou sessão fechada: mantém o estado final (error/closed) já publicado.
+          if (closed || !proc?.alive) return;
           sink.event({ kind: "error", text: String(err?.message ?? err) });
-          sink.status("idle");
+          pump(); // segue a fila na ordem em que o app enviou
         },
       );
     }
 
-    function nextQueued() {
+    function gotTurnId(id: string) {
+      activeTurn = id;
+      if (interruptRequested && proc && threadId) {
+        interruptRequested = false;
+        proc.request("turn/interrupt", { threadId, turnId: id }, 15_000).catch(() => undefined);
+      }
+    }
+
+    /** Único caminho que inicia turnos: um por vez, só com a sessão pronta. */
+    function pump() {
+      if (closed || !proc?.alive || !sessionReady || activeTurn) return;
       const t = queue.shift();
       if (t !== undefined) startTurn(t);
       else sink.status("idle");
@@ -552,7 +583,7 @@ export class CodexProvider implements AgentProvider {
       if (p?.threadId && threadId && p.threadId !== threadId) return;
       switch (method) {
         case "turn/started":
-          activeTurn = p.turn?.id ?? activeTurn;
+          if (p.turn?.id) gotTurnId(p.turn.id);
           sink.status("running");
           return;
         case "turn/completed": {
@@ -566,7 +597,8 @@ export class CodexProvider implements AgentProvider {
             text: t.status === "interrupted" ? "Turno interrompido" : t.status === "failed" ? "Turno falhou" : "Turno concluído",
             durationMs: t.durationMs ?? undefined,
           });
-          nextQueued();
+          interruptRequested = false;
+          pump();
           return;
         }
         case "item/started": {
@@ -613,23 +645,18 @@ export class CodexProvider implements AgentProvider {
 
     return {
       send: (text) => {
-        if (activeTurn || !threadId) queue.push(text);
-        else startTurn(text);
+        // Antes de a sessão abrir, ou com um turno rodando, a mensagem espera na fila.
         sink.status("running");
-        // Antes de a sessão abrir, a mensagem espera na fila e sai quando ela ficar pronta.
-        if (!threadId)
-          ready.then(
-            () => {
-              if (!activeTurn && queue.length) nextQueued();
-            },
-            () => undefined,
-          );
+        queue.push(text);
+        pump();
       },
       interrupt: async () => {
         queue.length = 0;
         abortApprovals();
         await ready.catch(() => undefined);
-        if (proc && threadId && activeTurn && activeTurn !== "pending")
+        if (activeTurn === "pending")
+          interruptRequested = true; // sai assim que o ID chegar
+        else if (proc && threadId && activeTurn)
           await proc.request("turn/interrupt", { threadId, turnId: activeTurn }, 15_000).catch(() => undefined);
       },
       setPermissionMode: async (m) => {
