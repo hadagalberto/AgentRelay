@@ -2,7 +2,7 @@
 // CLI do AgentRelay. `agentrelay` sem argumentos faz o setup na primeira vez e
 // depois só inicia o servidor.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -18,7 +18,9 @@ import {
   updateConfig,
   type BridgeConfig,
 } from "./config.js";
+import { ANTIGRAVITY, OPENCODE, acpEnv } from "./providers/acp.js";
 import { claudeEnv, claudeProfileDir, readTranscriptSource } from "./providers/claude.js";
+import { codexEnv } from "./providers/codex.js";
 import { discoverEndpoints, tailscaleServeActive, tailscaleStatus } from "./remote.js";
 import { printPairing, startServer, VERSION } from "./server.js";
 import type { AccountConfig } from "./types.js";
@@ -71,9 +73,74 @@ function closePrompt() {
   rl = undefined;
 }
 
-function hasClaude(): boolean {
-  const r = spawnSync("claude", ["--version"], { encoding: "utf8", shell: isWin });
+/** O que muda de um CLI para outro: comando, login, pasta de perfil e como instalar. */
+interface ProviderCli {
+  label: string;
+  command: string;
+  install: string;
+  loginArgs: string[];
+  /** Prefixo das pastas de perfil extras (~/.claude-<id>); sem prefixo = não há pasta por conta. */
+  dirPrefix?: string;
+  /** Pasta padrão, só para mostrar. */
+  defaultDir: string;
+  env(a: AccountConfig): Record<string, string>;
+}
+
+const PROVIDERS: Record<string, ProviderCli> = {
+  claude: {
+    label: "Claude Code",
+    command: "claude",
+    install: "https://code.claude.com/docs/en/setup",
+    loginArgs: ["auth", "login"],
+    dirPrefix: ".claude",
+    defaultDir: "~/.claude",
+    env: claudeEnv,
+  },
+  codex: {
+    label: "Codex",
+    command: "codex",
+    install: "npm i -g @openai/codex",
+    loginArgs: ["login"],
+    dirPrefix: ".codex",
+    defaultDir: "~/.codex",
+    env: codexEnv,
+  },
+  opencode: {
+    label: "opencode",
+    command: "opencode",
+    install: "npm i -g opencode-ai",
+    loginArgs: ["auth", "login"],
+    dirPrefix: ".opencode",
+    defaultDir: "~/.local/share/opencode",
+    env: (a) => acpEnv(OPENCODE, a),
+  },
+  antigravity: {
+    label: "Antigravity CLI",
+    command: "agy",
+    install: "https://antigravity.google/docs/cli/install",
+    loginArgs: ["login"],
+    defaultDir: "(chaveiro do sistema)",
+    env: (a) => acpEnv(ANTIGRAVITY, a),
+  },
+};
+
+function providerCli(kind: string): ProviderCli {
+  const p = PROVIDERS[kind];
+  if (!p) fail(`Provider desconhecido: "${kind}". Use: ${Object.keys(PROVIDERS).join(", ")}.`);
+  return p;
+}
+
+function cmdOf(a: AccountConfig) {
+  return a.command || providerCli(a.provider).command;
+}
+
+function hasCli(command: string): boolean {
+  const r = spawnSync(command, ["--version"], { encoding: "utf8", shell: isWin, timeout: 30_000 });
   return r.status === 0;
+}
+
+function hasClaude(): boolean {
+  return hasCli("claude");
 }
 
 interface AuthInfo {
@@ -81,35 +148,100 @@ interface AuthInfo {
   email?: string;
   plan?: string;
   method?: string;
+  /** Não deu para confirmar (ex.: CLI sem comando de status conhecido). */
+  unknown?: boolean;
+  /** O executável do CLI não foi encontrado. */
+  missing?: boolean;
+}
+
+function cliMissing(r: ReturnType<typeof spawnSync>) {
+  return (
+    (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ||
+    /not recognized|não é reconhecido|command not found/i.test(String(r.stderr ?? ""))
+  );
 }
 
 function authStatus(account: AccountConfig): AuthInfo {
-  const r = spawnSync("claude", ["auth", "status", "--json"], { env: claudeEnv(account), encoding: "utf8", shell: isWin });
-  try {
-    const j = JSON.parse(r.stdout);
-    return {
-      loggedIn: !!j.loggedIn,
-      email: j.email ?? j.account?.email ?? j.emailAddress,
-      plan: j.subscriptionType ?? j.plan,
-      method: j.authMethod,
-    };
-  } catch {
-    return { loggedIn: false };
+  const cli = providerCli(account.provider);
+  const run = (args: string[]) =>
+    spawnSync(cmdOf(account), args, { env: cli.env(account), encoding: "utf8", shell: isWin, timeout: 30_000 });
+  switch (account.provider) {
+    case "claude": {
+      const r = run(["auth", "status", "--json"]);
+      if (cliMissing(r)) return { loggedIn: false, missing: true };
+      try {
+        const j = JSON.parse(r.stdout);
+        return {
+          loggedIn: !!j.loggedIn,
+          email: j.email ?? j.account?.email ?? j.emailAddress,
+          plan: j.subscriptionType ?? j.plan,
+          method: j.authMethod,
+        };
+      } catch {
+        return { loggedIn: false };
+      }
+    }
+    case "codex": {
+      const r = run(["login", "status"]);
+      if (cliMissing(r)) return { loggedIn: false, missing: true };
+      if (r.error) return { loggedIn: false };
+      const line = `${r.stdout ?? ""}\n${r.stderr ?? ""}`
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => /logged in/i.test(l));
+      return { loggedIn: r.status === 0, method: r.status === 0 ? line?.replace(/^logged in (using|with)\s*/i, "") : undefined };
+    }
+    case "opencode": {
+      // `opencode auth list` só formata este arquivo; ler direto evita depender do texto.
+      const base = account.profileDir ?? process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share");
+      try {
+        const keys = Object.keys(JSON.parse(readFileSync(join(base, "opencode", "auth.json"), "utf8")));
+        return { loggedIn: keys.length > 0, method: keys.join(", ") || undefined };
+      } catch {
+        return { loggedIn: false };
+      }
+    }
+    default: {
+      const r = run(["login", "--status"]);
+      if (cliMissing(r)) return { loggedIn: false, missing: true };
+      if (r.error) return { loggedIn: false };
+      const out = `${r.stdout ?? ""}`.trim().split("\n")[0];
+      return { loggedIn: r.status === 0 && !/not|não/i.test(out), unknown: r.status !== 0 && !out, method: out || undefined };
+    }
   }
 }
 
 function describeAuth(a: AuthInfo) {
+  if (a.missing) return c.yellow("CLI não encontrado (instale ou use --command)");
+  if (a.unknown) return c.dim("(login não verificado)");
   if (!a.loggedIn) return c.red("não logada");
-  return c.green(`logada${a.email ? ` como ${a.email}` : ""}${a.plan ? ` (${a.plan})` : ""}`);
+  return c.green(
+    `logada${a.email ? ` como ${a.email}` : ""}${a.plan ? ` (${a.plan})` : ""}${!a.email && a.method ? ` (${a.method})` : ""}`,
+  );
 }
 
 function login(account: AccountConfig): Promise<number> {
+  const cli = providerCli(account.provider);
   if (account.profileDir) mkdirSync(account.profileDir, { recursive: true });
-  console.log(c.cyan(`\nAbrindo o login da conta "${account.name}"…`));
+  console.log(c.cyan(`\nAbrindo o login da conta "${account.name}" (${cli.label})…`));
   return new Promise((res) => {
-    const child = spawn("claude", ["auth", "login"], { env: claudeEnv(account), stdio: "inherit", shell: isWin });
+    const child = spawn(cmdOf(account), cli.loginArgs, { env: cli.env(account), stdio: "inherit", shell: isWin });
+    child.on("error", (e) => {
+      console.log(c.red(`Não consegui abrir \`${cmdOf(account)}\`: ${e.message}. Instale com: ${cli.install}`));
+      res(1);
+    });
     child.on("exit", (code) => res(code ?? 0));
   });
+}
+
+/** Pasta de perfil de uma conta extra: ~/.claude-<id>, ~/.codex-<id>... */
+function extraDir(provider: string, id: string) {
+  const prefix = providerCli(provider).dirPrefix;
+  return prefix ? join(homedir(), `${prefix}-${id}`) : undefined;
+}
+
+function displayDir(a: AccountConfig) {
+  return a.profileDir ?? providerCli(a.provider).defaultDir;
 }
 
 /** Perfis do Claude Code que já existem: ~/.claude e ~/.claude-* (e CLAUDE_CONFIG_DIR). */
@@ -173,9 +305,12 @@ function persistAccount(
     // Pasta gerada automaticamente (~/.claude-<id>) acompanha o ID final, escolhido aqui dentro do lock.
     if (opts.autoDir && f.accounts.some((a) => a.id === acc.id)) {
       acc.id = uniqueId(f, acc.id);
-      acc.profileDir = join(homedir(), `.claude-${acc.id}`);
+      acc.profileDir = extraDir(acc.provider, acc.id);
     }
-    if (opts.dedupDir && f.accounts.some((a) => a.provider === acc.provider && sameDir(a.profileDir, acc.profileDir)))
+    if (
+      opts.dedupDir &&
+      f.accounts.some((a) => a.provider === acc.provider && sameDir(a.profileDir, acc.profileDir, acc.provider))
+    )
       return false;
     if (f.accounts.some((a) => a.id === acc.id)) {
       if (opts.explicitId) throw new Error(`Já existe uma conta com o ID "${acc.id}".`);
@@ -185,8 +320,20 @@ function persistAccount(
   });
 }
 
-function sameDir(a?: string, b?: string) {
-  const norm = (p?: string) => (p ? resolve(p).toLowerCase() : join(homedir(), ".claude").toLowerCase());
+/** Pasta que o CLI usa quando a conta não define uma. */
+function defaultProfileDir(provider: string) {
+  if (provider === "codex") return process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  if (provider === "opencode") return process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share");
+  if (provider === "claude") return join(homedir(), ".claude");
+  return "";
+}
+
+/** Mesma pasta de perfil (vazio = a pasta padrão do CLI). */
+function sameDir(a?: string, b?: string, provider = "claude") {
+  const norm = (p?: string) => {
+    const full = p || defaultProfileDir(provider);
+    return full ? resolve(full).toLowerCase() : "";
+  };
   return norm(a) === norm(b);
 }
 
@@ -195,9 +342,12 @@ function sameDir(a?: string, b?: string) {
 
 async function setup() {
   console.log(c.bold(`\nAgentRelay v${VERSION} · configuração\n`));
-  if (!hasClaude()) {
-    console.log(c.red("Não encontrei o comando `claude`. Instale o Claude Code e rode de novo:"));
-    console.log("  https://code.claude.com/docs/en/setup\n");
+  const others = (["codex", "opencode", "antigravity"] as const).filter((k) => hasCli(PROVIDERS[k].command));
+  const claudeOk = hasClaude();
+  if (!claudeOk && !others.length) {
+    console.log(c.red("Não encontrei nenhum agente de código instalado. Instale um deles e rode de novo:"));
+    for (const p of Object.values(PROVIDERS)) console.log(`  ${p.label}: ${p.install}`);
+    console.log();
     process.exit(1);
   }
   const cfg = loadConfig();
@@ -205,6 +355,42 @@ async function setup() {
   // 1. Contas que já existem no PC
   const offered = new Set<string>(); // contas cujo login já foi oferecido nesta execução
   console.log(c.bold("1. Contas do Claude Code"));
+  if (!claudeOk) console.log(c.dim(`   Claude Code não instalado (${PROVIDERS.claude.install}); pulando.`));
+  else await setupClaude(cfg, offered);
+
+  // 1b. Outros agentes (Codex, opencode, Antigravity) que já estão instalados
+  if (others.length) {
+    console.log(c.bold("\n1b. Outros agentes"));
+    for (const kind of others) await setupOther(cfg, kind);
+  }
+
+  await setupRest(cfg);
+}
+
+/** Oferece a conta padrão de um CLI instalado que ainda não tem conta no AgentRelay. */
+async function setupOther(cfg: BridgeConfig, kind: string) {
+  const cli = PROVIDERS[kind];
+  const mine = cfg.accounts.filter((a) => a.provider === kind);
+  if (mine.length) {
+    for (const a of mine) console.log(`   • ${a.name} [${cli.label}] ${c.dim(displayDir(a))}`);
+    return;
+  }
+  const probe: AccountConfig = { id: "_", name: "_", provider: kind };
+  const auth = authStatus(probe);
+  console.log(`   Encontrei o ${c.cyan(cli.label)}: ${describeAuth(auth)}`);
+  if (!(await confirm(`   Adicionar o ${cli.label}?`, auth.loggedIn))) return;
+  const name = await ask("   Nome para mostrar no app", cli.label);
+  const acc: AccountConfig = { id: uniqueId(cfg, kind), name, provider: kind, color: nextColor(cfg) };
+  const saved = persistAccount(acc, { dedupDir: true });
+  cfg.accounts = saved.accounts;
+  if (!saved.accounts.includes(acc)) return;
+  if (!auth.loggedIn && (await confirm("   Fazer login agora?", true))) {
+    closePrompt();
+    await login(acc);
+  }
+}
+
+async function setupClaude(cfg: BridgeConfig, offered: Set<string>) {
   for (const dir of discoverProfiles()) {
     const profileDir = dir || undefined;
     if (cfg.accounts.some((a) => a.provider === "claude" && sameDir(a.profileDir, profileDir))) continue;
@@ -236,7 +422,7 @@ async function setup() {
       await login(acc);
     }
   }
-  for (const a of cfg.accounts) console.log(`   • ${a.name} ${c.dim(a.profileDir ?? "~/.claude")}`);
+  for (const a of cfg.accounts.filter((x) => x.provider === "claude")) console.log(`   • ${a.name} ${c.dim(displayDir(a))}`);
   // Conta salva num setup anterior que foi interrompido antes do login: oferece o login de novo.
   for (const a of cfg.accounts) {
     if (a.provider !== "claude" || offered.has(a.id) || authStatus(a).loggedIn) continue;
@@ -254,7 +440,7 @@ async function setup() {
   ) {
     const name = await ask("   Nome da conta", `Claude ${cfg.accounts.length + 1}`);
     const id = uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
-    const profileDir = join(homedir(), `.claude-${id}`);
+    const profileDir = extraDir("claude", id);
     const acc: AccountConfig = { id, name, provider: "claude", profileDir, color: nextColor(cfg) };
     const saved = persistAccount(acc, { dedupDir: true, autoDir: true });
     cfg.accounts = saved.accounts;
@@ -265,7 +451,9 @@ async function setup() {
     closePrompt();
     await login(acc);
   }
+}
 
+async function setupRest(cfg: BridgeConfig) {
   // 2. Acesso remoto
   console.log(c.bold("\n2. Acesso remoto"));
   let serve: boolean | undefined;
@@ -321,29 +509,49 @@ async function accounts() {
   const cfg = loadConfig();
   if (!cfg.accounts.length) return console.log("Nenhuma conta. Rode: agentrelay setup");
   for (const a of cfg.accounts) {
-    const auth = a.provider === "claude" ? describeAuth(authStatus(a)) : c.dim("(sem verificação)");
+    const auth = PROVIDERS[a.provider] ? describeAuth(authStatus(a)) : c.dim("(provider desconhecido)");
     const src = a.sources?.length ? `  origens: ${a.sources.join(", ")}` : "";
-    console.log(`• ${c.bold(a.id)}  ${a.name} [${a.provider}]  ${c.dim(a.profileDir ?? "~/.claude")}${src}\n    ${auth}`);
+    const dir = PROVIDERS[a.provider] ? displayDir(a) : (a.profileDir ?? "");
+    console.log(`• ${c.bold(a.id)}  ${a.name} [${a.provider}]  ${c.dim(dir)}${src}\n    ${auth}`);
   }
 }
 
 async function accountAdd() {
   const cfg = loadConfig();
-  const name = pos[2] ?? str("name") ?? (await ask("Nome da conta", `Claude ${cfg.accounts.length + 1}`));
+  const provider = str("provider") ?? "claude";
+  const cli = providerCli(provider);
+  const sameKind = cfg.accounts.filter((a) => a.provider === provider);
+  const name = pos[2] ?? str("name") ?? (await ask("Nome da conta", `${cli.label} ${sameKind.length + 1}`));
   const explicitId = flags.id === undefined ? undefined : (str("id") ?? "");
   if (explicitId !== undefined) {
     if (!/^[a-z0-9][a-z0-9_-]*$/i.test(explicitId)) fail(`ID inválido: "${explicitId}". Use letras, números, - ou _.`);
     if (cfg.accounts.some((a) => a.id === explicitId)) fail(`Já existe uma conta com o ID "${explicitId}".`);
   }
-  const id = explicitId ?? uniqueId(cfg, name.replace(/^claude\s*/i, "") || name);
-  const profileDir = flags.default ? undefined : (expandHome(str("dir")) ?? join(homedir(), `.claude-${id}`));
-  const acc: AccountConfig = { id, name, provider: str("provider") ?? "claude", profileDir, color: nextColor(cfg) };
+  const prefix = new RegExp(`^(${provider}|${cli.label})\\s*`, "i");
+  const id = explicitId ?? uniqueId(cfg, name.replace(prefix, "") || name);
+  if (!cli.dirPrefix && str("dir"))
+    fail(`O ${cli.label} não tem pasta por conta: o login fica no chaveiro do sistema, um por computador.`);
+  // Claude: sem --dir, cada conta nova ganha a própria pasta (o setup já cuida da ~/.claude).
+  // Codex/opencode: a primeira conta usa a pasta padrão do CLI, onde o login já costuma estar.
+  const useDefault =
+    !!flags.default ||
+    !cli.dirPrefix ||
+    (provider !== "claude" && !str("dir") && !sameKind.some((a) => sameDir(a.profileDir, undefined, provider)));
+  const profileDir = useDefault ? undefined : (expandHome(str("dir")) ?? extraDir(provider, id));
+  const acc: AccountConfig = { id, name, provider, profileDir, color: nextColor(cfg) };
+  if (str("command")) acc.command = str("command");
   const sources = parseSources(str("sources") ?? str("source"));
   if (sources?.length) acc.sources = sources;
-  const autoDir = !flags.default && !str("dir");
+  const autoDir = !useDefault && !str("dir");
   persistAccount(acc, { explicitId: explicitId !== undefined, autoDir: autoDir && explicitId === undefined });
-  console.log(c.green(`Conta "${name}" (${acc.id}) adicionada${acc.profileDir ? ` usando ${acc.profileDir}` : ""}.`));
-  if (acc.provider === "claude" && !authStatus(acc).loggedIn) {
+  console.log(c.green(`Conta "${name}" (${acc.id}, ${cli.label}) adicionada usando ${displayDir(acc)}.`));
+  if (!hasCli(cmdOf(acc))) {
+    console.log(c.yellow(`Não achei o comando \`${cmdOf(acc)}\`. Instale com: ${cli.install}`));
+    console.log(c.dim("Ou informe o caminho do executável com --command <caminho>."));
+    return closePrompt();
+  }
+  const auth = authStatus(acc);
+  if (!auth.loggedIn && !auth.unknown) {
     const go = flags["no-login"] ? false : await confirm("Fazer login agora?", true);
     closePrompt();
     if (go) process.exit(await login(acc));
@@ -513,7 +721,11 @@ ${c.bold("Uso")}
   agentrelay pair [--rotate]         mostra o QR code de novo (--rotate troca o token)
 
   agentrelay accounts                lista as contas e o status do login
-  agentrelay account add [nome]      adiciona uma conta (--dir pasta, --default usa ~/.claude)
+  agentrelay account add [nome]      adiciona uma conta. Opções:
+                                       --provider claude|codex|opencode|antigravity
+                                       --dir <pasta> perfil próprio (login e histórico)
+                                       --default usa a pasta padrão do CLI
+                                       --command <caminho> executável fora do PATH
   agentrelay account remove <id>     remove uma conta do AgentRelay
   agentrelay account sources [id] [origens]
                                      quais sessões externas são desta conta, pela

@@ -85,6 +85,7 @@ function readConfig(): { cfg: BridgeConfig; hadToken: boolean } {
     if (!a.id || ids.has(a.id)) throw new Error(`Conta com id vazio ou repetido: "${a.id}" em ${CONFIG_PATH}`);
     ids.add(a.id);
     a.profileDir = expandHome(a.profileDir);
+    if (a.command?.startsWith("~")) a.command = expandHome(a.command); // "codex" sozinho continua no PATH
   }
   cfg.projects = cfg.projects.map((p) => ({ ...p, path: expandHome(p.path)! }));
   return { cfg, hadToken };

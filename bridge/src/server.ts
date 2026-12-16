@@ -8,7 +8,9 @@ import qrcode from "qrcode-terminal";
 import { WebSocket, WebSocketServer } from "ws";
 import { CONFIG_PATH, type BridgeConfig } from "./config.js";
 import { Hub } from "./hub.js";
+import { ANTIGRAVITY, AcpProvider, OPENCODE } from "./providers/acp.js";
 import { ClaudeProvider } from "./providers/claude.js";
+import { CodexProvider } from "./providers/codex.js";
 import { discoverEndpoints, pairingLink, tailscaleServeOff, type Endpoint } from "./remote.js";
 import type { AgentProvider, PermissionMode } from "./types.js";
 
@@ -26,9 +28,10 @@ export function printPairing(token: string, endpoints: Endpoint[]) {
 }
 
 export function startServer(cfg: BridgeConfig) {
-  // Registre aqui novos providers (Codex, opencode...) quando forem implementados.
+  // Um provider por CLI. Os que falam ACP (Agent Client Protocol) só precisam de uma AcpAgentSpec.
   const providers = new Map<string, AgentProvider>();
-  for (const p of [new ClaudeProvider()]) providers.set(p.kind, p);
+  for (const p of [new ClaudeProvider(), new CodexProvider(), new AcpProvider(OPENCODE), new AcpProvider(ANTIGRAVITY)])
+    providers.set(p.kind, p);
 
   const hub = new Hub(cfg, providers);
 
@@ -262,6 +265,7 @@ export function startServer(cfg: BridgeConfig) {
     console.log("\nEncerrando…");
     clearInterval(heartbeat);
     hub.shutdown();
+    for (const p of providers.values()) p.dispose?.();
     if (cfg.tailscale.serve) await tailscaleServeOff();
     wss.close();
     http.close();
