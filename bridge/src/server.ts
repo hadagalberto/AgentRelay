@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createRequire } from "node:module";
 import { readdirSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
@@ -6,8 +6,11 @@ import { homedir, hostname } from "node:os";
 import { dirname, join, parse, resolve } from "node:path";
 import qrcode from "qrcode-terminal";
 import { WebSocket, WebSocketServer } from "ws";
+import { clearRuntime, writeRuntime } from "./channel.js";
 import { CONFIG_PATH, type BridgeConfig } from "./config.js";
 import { Hub } from "./hub.js";
+import { ChannelLinks, type FromChannel } from "./links.js";
+import { sameProfileDir } from "./owners.js";
 import { ANTIGRAVITY, AcpProvider, OPENCODE } from "./providers/acp.js";
 import { ClaudeProvider } from "./providers/claude.js";
 import { CodexProvider } from "./providers/codex.js";
@@ -27,6 +30,16 @@ export function printPairing(token: string, endpoints: Endpoint[]) {
   console.log(`Ou cole este link no app:\n${link}\n`);
 }
 
+/**
+ * Conexão vinda desta máquina: loopback, ou origem igual ao endereço local do socket (bridge com
+ * --host num IP específico; um cliente remoto não tem como origem o IP local da conexão).
+ */
+function isLocalPeer(remote?: string, local?: string) {
+  if (!remote) return false;
+  if (remote === "::1" || remote.startsWith("127.") || remote.startsWith("::ffff:127.")) return true;
+  return !!local && remote === local;
+}
+
 export function startServer(cfg: BridgeConfig) {
   // Um provider por CLI. Os que falam ACP (Agent Client Protocol) só precisam de uma AcpAgentSpec.
   const providers = new Map<string, AgentProvider>();
@@ -34,12 +47,17 @@ export function startServer(cfg: BridgeConfig) {
     providers.set(p.kind, p);
 
   const hub = new Hub(cfg, providers);
+  const links = new ChannelLinks();
 
-  function authorized(req: IncomingMessage): boolean {
+  // Segredo próprio dos canais, renovado a cada início e gravado só no bridge.json local (0600):
+  // o token de pareamento do celular não serve para se passar por uma sessão do PC.
+  const channelSecret = randomBytes(24).toString("hex");
+
+  function authorized(req: IncomingMessage, expectedToken = cfg.token): boolean {
     const url = new URL(req.url ?? "/", "http://x");
     const header = req.headers.authorization?.replace(/^Bearer\s+/i, "");
     const given = Buffer.from(header || url.searchParams.get("token") || "");
-    const expected = Buffer.from(cfg.token);
+    const expected = Buffer.from(expectedToken);
     return given.length === expected.length && timingSafeEqual(given, expected);
   }
 
@@ -53,15 +71,22 @@ export function startServer(cfg: BridgeConfig) {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+  // Canais do Claude Code abertos com `agentrelay claude` (sempre na mesma máquina).
+  const channelWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
   http.on("upgrade", (req, socket, head) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
-    if (path !== "/ws" && path !== "/") return socket.destroy();
-    if (!authorized(req)) {
+    const isChannel = path === "/channel";
+    if (path !== "/ws" && path !== "/" && !isChannel) return socket.destroy();
+    const ok = isChannel
+      ? authorized(req, channelSecret) && isLocalPeer(req.socket.remoteAddress, req.socket.localAddress)
+      : authorized(req);
+    if (!ok) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       return socket.destroy();
     }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+    const target = isChannel ? channelWss : wss;
+    target.handleUpgrade(req, socket, head, (ws) => target.emit("connection", ws, req));
   });
 
   interface Client {
@@ -86,6 +111,38 @@ export function startServer(cfg: BridgeConfig) {
   hub.on("removed", (sessionId) => broadcast({ type: "removed", sessionId }));
   hub.on("event", (sessionId, event) => broadcast({ type: "event", sessionId, event }, (c) => c.subs.has(sessionId)));
   hub.on("permission", (request, session) => broadcast({ type: "permission", request, session }));
+  /**
+   * O terminal ligado precisa usar a mesma pasta de perfil da transcrição que o app está lendo.
+   * Sem isso, quem lê uma versão da conversa mandaria texto para o terminal de outra.
+   */
+  const samePcCopy = (accountId: unknown, nativeId: string) => {
+    if (!accountId) return; // app antigo
+    const reading = hub.transcriptProfileDir(String(accountId), nativeId);
+    const linked = links.profileDir(nativeId);
+    if (reading && linked && !sameProfileDir(reading, linked))
+      throw new Error(`O terminal ligado usa outra pasta de perfil (${linked}) do que a conversa mostrada aqui (${reading}).`);
+  };
+
+  links.on("change", (nativeId, info) => broadcast({ type: "pc_link", nativeId, ...info }));
+  links.on("permission", (nativeId, request) => broadcast({ type: "pc_permission", nativeId, request }));
+
+  channelWss.on("connection", (ws) => {
+    const ch = links.attach((m) => {
+      // Canal fechando: avisa quem mandou em vez de descartar em silêncio.
+      if (ws.readyState !== WebSocket.OPEN) throw new Error("A sessão está se desligando do AgentRelay no PC");
+      ws.send(JSON.stringify(m));
+    });
+    // Frame inválido ou grande demais vira "error" no socket; sem listener derrubaria o bridge.
+    ws.on("error", () => ws.terminate());
+    ws.on("message", (raw) => {
+      try {
+        ch.receive(JSON.parse(raw.toString()) as FromChannel);
+      } catch (e) {
+        ws.close(1008, String((e as Error).message).slice(0, 120));
+      }
+    });
+    ws.on("close", ch.close);
+  });
 
   /** Lista subpastas para o app escolher onde abrir uma sessão. */
   function listDirs(path?: string) {
@@ -112,13 +169,17 @@ export function startServer(cfg: BridgeConfig) {
   type Handler = (c: Client, m: any) => Promise<unknown> | unknown;
   const handlers: Record<string, Handler> = {
     hello: () => ({
-      server: { name: hostname(), version: VERSION, platform: process.platform },
+      // features: o que este bridge sabe fazer, para o app não pedir algo que um bridge antigo ignoraria.
+      server: { name: hostname(), version: VERSION, platform: process.platform, features: ["fork", "pc_link"] },
       accounts: hub.accounts(),
       projects: hub.projects(),
       sessions: hub.list(),
     }),
     sessions: () => hub.list(),
-    history: (_c, m) => hub.history(m.accountId, Math.min(Number(m.limit) || 50, 200)),
+    history: async (_c, m) =>
+      (await hub.history(m.accountId, Math.min(Number(m.limit) || 50, 200))).map((h) =>
+        links.isLinked(h.nativeId) ? { ...h, linked: true } : h,
+      ),
     transcript: (_c, m) => hub.transcript(m.accountId, m.nativeId),
     list_dirs: (_c, m) => listDirs(m.path && m.child ? join(m.path, String(m.child)) : m.path),
     create: async (c, m) => {
@@ -137,6 +198,7 @@ export function startServer(cfg: BridgeConfig) {
         cwd: m.cwd,
         prompt: m.prompt || undefined,
         resumeNativeId: m.nativeId,
+        fork: !!m.fork,
         model: m.model || undefined,
         permissionMode: m.permissionMode as PermissionMode | undefined,
         title: m.title,
@@ -154,9 +216,15 @@ export function startServer(cfg: BridgeConfig) {
       c.followReqs.set(key, req);
       let f: Awaited<ReturnType<typeof hub.follow>>;
       try {
-        f = await hub.follow(accountId, nativeId, (events, reset) =>
-          send(c, { type: "follow_event", accountId, nativeId, events, reset }),
-        );
+        f = await hub.follow(accountId, nativeId, (events, reset) => {
+          // Ferramenta terminou: um pedido de permissão aberto antes disso já foi respondido no
+          // terminal. A carga inicial (reset) é só histórico e não encerra nada.
+          if (!reset) {
+            const at = Math.max(...events.map((e) => (e.kind === "tool_result" && e.at) || 0));
+            if (at > 0) links.settle(nativeId, at);
+          }
+          send(c, { type: "follow_event", accountId, nativeId, events, reset });
+        });
       } catch (e) {
         if (c.followReqs.get(key) === req) c.followReqs.delete(key);
         throw e;
@@ -168,7 +236,7 @@ export function startServer(cfg: BridgeConfig) {
         return { events: [] };
       }
       c.follows.set(key, f.stop);
-      return { events: f.events };
+      return { events: f.events, link: links.info(nativeId) };
     },
     unfollow: (c, m) => {
       const key = `${m.accountId}\n${m.nativeId}`;
@@ -176,6 +244,18 @@ export function startServer(cfg: BridgeConfig) {
       c.follows.get(key)?.();
       c.follows.delete(key);
       return true;
+    },
+    // Sessão aberta no PC com `agentrelay claude`: conversa sem parar o terminal.
+    pc_link: (_c, m) => links.info(String(m.nativeId ?? "")),
+    pc_send: (_c, m) => {
+      const nativeId = String(m.nativeId ?? "");
+      samePcCopy(m.accountId, nativeId);
+      return links.send(nativeId, String(m.text ?? ""), m.linkId ? String(m.linkId) : undefined);
+    },
+    pc_permission: (_c, m) => {
+      const nativeId = String(m.nativeId ?? "");
+      samePcCopy(m.accountId, nativeId);
+      return links.respond(nativeId, String(m.requestId ?? ""), !!m.allow, m.linkId ? String(m.linkId) : undefined);
     },
     subscribe: (c, m) => {
       const snap = hub.snapshot(m.sessionId, Number(m.afterId) || 0);
@@ -205,6 +285,7 @@ export function startServer(cfg: BridgeConfig) {
     clients.add(c);
     console.log(`[ws] app conectado de ${req.socket.remoteAddress} (${clients.size} conectado(s))`);
     ws.on("pong", () => (c.alive = true));
+    ws.on("error", () => ws.terminate()); // o "close" em seguida faz a limpeza
     ws.on("close", () => {
       clients.delete(c);
       for (const stop of c.follows.values()) stop();
@@ -248,6 +329,7 @@ export function startServer(cfg: BridgeConfig) {
   });
 
   http.listen(cfg.port, cfg.host, async () => {
+    writeRuntime({ port: cfg.port, host: cfg.host, pid: process.pid, secret: channelSecret });
     console.log(`\nAgentRelay v${VERSION}`);
     console.log(`Config: ${CONFIG_PATH}`);
     console.log(
@@ -265,6 +347,9 @@ export function startServer(cfg: BridgeConfig) {
     console.log("\nEncerrando…");
     clearInterval(heartbeat);
     hub.shutdown();
+    clearRuntime();
+    for (const ws of channelWss.clients) ws.close();
+    channelWss.close();
     for (const p of providers.values()) p.dispose?.();
     if (cfg.tailscale.serve) await tailscaleServeOff();
     wss.close();

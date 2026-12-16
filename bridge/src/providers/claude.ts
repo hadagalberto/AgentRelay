@@ -118,8 +118,11 @@ export function normalizeTranscriptLines(lines: unknown[]): Omit<ChatEvent, "id"
   for (const raw of lines) {
     const m = raw as any;
     if (!m || (m.type !== "user" && m.type !== "assistant")) continue;
-    if (m.isSidechain || m.isMeta || m.parent_tool_use_id) continue;
-    out.push(...normalizeMessage(m));
+    if (m.isSidechain || m.parent_tool_use_id) continue;
+    // Metadados ficam de fora, menos as mensagens do celular (o canal pode gravá-las assim).
+    if (m.isMeta && (m.type !== "user" || unwrapAppMessage(textOf(m.message?.content)) === undefined)) continue;
+    const at = typeof m.timestamp === "string" ? Date.parse(m.timestamp) : NaN;
+    for (const ev of normalizeMessage(m)) out.push(Number.isFinite(at) ? { ...ev, at } : ev);
   }
   return out;
 }
@@ -229,6 +232,21 @@ export function isInternalMarkup(text: string): boolean {
   return /^<[A-Za-z][\w-]*>/.test(t) && /<\/[A-Za-z][\w-]*>$/.test(t);
 }
 
+/**
+ * Mensagem que o celular mandou pelo canal do AgentRelay (`agentrelay claude`). O Claude Code
+ * a grava como `<channel source="agentrelay" ...>texto</channel>`: devolve só o texto.
+ */
+export function unwrapAppMessage(text: string): string | undefined {
+  const m = /^\s*<channel\s+source="agentrelay"[^>]*>([\s\S]*)<\/channel>\s*$/.exec(text);
+  return m ? m[1].trim() : undefined;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((b: any) => (b?.type === "text" ? String(b.text ?? "") : "")).join("");
+  return "";
+}
+
 /** Converte uma mensagem do SDK/transcrição em eventos de chat. */
 export function normalizeMessage(msg: any): EventOut[] {
   const out: EventOut[] = [];
@@ -247,7 +265,10 @@ export function normalizeMessage(msg: any): EventOut[] {
     }
   } else if (msg.type === "user") {
     const content = msg.message?.content;
-    if (typeof content === "string") {
+    const fromApp = unwrapAppMessage(textOf(content));
+    if (fromApp !== undefined) {
+      if (fromApp) out.push({ kind: "user", text: fromApp });
+    } else if (typeof content === "string") {
       if (!msg.isSynthetic && !isInternalMarkup(content)) out.push({ kind: "user", text: content });
     } else if (Array.isArray(content)) {
       for (const b of content) {
@@ -377,6 +398,7 @@ export class ClaudeProvider implements AgentProvider {
         cwd: params.cwd,
         env: claudeEnv(account),
         resume: params.resumeNativeId,
+        forkSession: params.resumeNativeId && params.fork ? true : undefined,
         model: params.model ?? account.defaultModel,
         permissionMode: params.permissionMode,
         abortController: abort,

@@ -53,7 +53,8 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 - **Chat completo.** Envie prompts, acompanhe as ferramentas e os resultados em tempo real e interrompa o agente.
 - **Aprovações no celular.** Quando o agente quer rodar um comando ou editar um arquivo, você permite, nega ou "sempre permite" por um card. Perguntas de múltipla escolha e aprovação de plano também funcionam.
 - **Modos de permissão e modelos.** Alterne entre `default`, `acceptEdits`, `plan`, `auto` e `bypassPermissions` e troque o modelo no meio da sessão.
-- **Sessões do terminal e do Desktop ao vivo.** Sessões abertas no terminal ou num app desktop aparecem no Histórico com o selo **ao vivo** quando tiveram atividade nos últimos 2 minutos. Abra para acompanhar em tempo real (só leitura) ou toque em **Assumir** para continuar pelo celular.
+- **Sessões do terminal e do Desktop ao vivo.** Sessões abertas no terminal ou num app desktop aparecem no Histórico com o selo **ao vivo** quando tiveram atividade nos últimos 2 minutos. Abra para acompanhar em tempo real ou continue pelo celular sem parar o PC (veja abaixo).
+- **Continuar pelo celular sem parar o PC.** Abra o Claude Code com `agentrelay claude` em vez de `claude`: a sessão segue no terminal e o app manda mensagens e aprova pedidos de permissão nela, na mesma conversa (quem responder primeiro, PC ou celular, vale). Para sessões abertas de outro jeito, como no Claude Desktop, **Continuar numa cópia** segue por uma cópia da conversa e deixa a do PC como está.
 - **Histórico e retomada.** Veja as sessões que já estão no disco de cada conta, inclusive as abertas no terminal ou num app desktop, leia o transcript e continue pelo celular.
 - **Tema escuro e claro.** Visual limpo e nativo, escuro por padrão, com tema claro ou seguindo o sistema.
 - **Windows, macOS e Linux.** O bridge é testado nos três no CI.
@@ -77,7 +78,24 @@ Os apps oficiais enxergam uma conta por vez. O AgentRelay foi feito para quem ma
 - O **app** (React Native + Expo) conecta em um ou mais bridges por um WebSocket autenticado e junta todas as sessões numa só tela.
 - O protocolo entre eles só conhece eventos normalizados (mensagens, ferramentas, pedidos de permissão). É isso que permite plugar novos CLIs sem mudar o app.
 
-> Acompanhar uma sessão do terminal ou do Desktop é só leitura: o bridge lê o arquivo da transcrição e nunca escreve nele. **Assumir** continua a conversa pelo celular como uma nova continuação, então feche antes o terminal ou a janela do Desktop para não ficar com duas cópias rodando.
+> Acompanhar uma sessão do terminal ou do Desktop só lê o arquivo da transcrição; o bridge nunca escreve nele. Para escrever na sessão que está aberta, ela precisa ter sido aberta com `agentrelay claude` (abaixo). Fora isso, **Continuar numa cópia** segue por uma cópia (ID novo) sem mexer na do PC, e **Assumir** continua a mesma conversa pelo celular, então feche antes o terminal ou a janela do Desktop.
+
+### Continuar pelo celular sem parar o PC (`agentrelay claude`)
+
+Usa os [canais do Claude Code](https://code.claude.com/docs/en/channels), um recurso em *research preview*. Com o bridge rodando, abra o Claude Code assim:
+
+```bash
+agentrelay claude                    # uma conta só
+agentrelay claude trabalho           # escolhe a conta
+agentrelay claude trabalho -- --resume <id>   # argumentos depois de -- vão para o claude
+```
+
+O AgentRelay abre o `claude` com o servidor MCP do canal só para essa sessão (não mexe no seu `~/.claude.json`). Na primeira tela, confirme o aviso "development channels" com **I am using this for local development**: canais de terceiros ainda não estão na lista aprovada pela Anthropic. No app, a sessão aparece no Histórico com o ícone de celular e ganha uma caixa de mensagem e os pedidos de permissão do terminal.
+
+Requisitos e limites:
+- Claude Code recente, com login pelo claude.ai (Pro e Max já podem usar) ou por API key do Console. Em planos Team e Enterprise, o dono da organização precisa [habilitar canais](https://code.claude.com/docs/en/channels#enterprise-controls); sem isso, o Claude Code avisa na abertura e a mensagem do celular não aparece na conversa. Não funciona com Bedrock, Vertex ou Foundry.
+- Vale para o Claude Code no terminal. O Claude Desktop não carrega canais: use **Continuar numa cópia**.
+- Depois de um `/clear` a sessão muda de ID e o celular perde a ligação: abra de novo com `agentrelay claude -- --resume`.
 
 ## Começo rápido
 
@@ -117,6 +135,7 @@ Baixe o APK da [última release](https://github.com/hadagalberto/AgentRelay/rele
 | `agentrelay account remove <id>` | Remove a conta do AgentRelay (o perfil do Claude é mantido) |
 | `agentrelay account sources [id] [origens]` | Mostra qual app gravou cada sessão, ou atribui origens (`cli`, `claude-desktop`, `claude-vscode`) a uma conta |
 | `agentrelay login <id>` | Faz login numa conta (abre o navegador) |
+| `agentrelay claude [conta] [-- args]` | Abre o Claude Code no terminal ligado ao celular: o app conversa e aprova pedidos nessa sessão sem pará-la |
 | `agentrelay project add <pasta>` / `remove <pasta>` | Gerencia os atalhos de pasta do app |
 | `agentrelay --config <arquivo>` | Usa outro arquivo de configuração |
 | `agentrelay --version` / `--help` | Versão e ajuda |

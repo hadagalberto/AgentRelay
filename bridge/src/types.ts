@@ -66,6 +66,8 @@ export interface ChatEvent {
   isError?: boolean;
   costUsd?: number;
   durationMs?: number;
+  /** Quando a linha foi gravada na transcrição (ms). Só nos eventos lidos do .jsonl. */
+  at?: number;
 }
 
 export interface Question {
@@ -129,6 +131,8 @@ export interface HistoryItem {
   active?: boolean;
   /** De onde a sessão foi aberta (entrypoint da transcrição), ex.: "cli", "claude-desktop". */
   source?: string;
+  /** Aberta no PC com `agentrelay claude`: aceita mensagens do celular sem parar o terminal. */
+  linked?: boolean;
 }
 
 /** Acompanhamento ao vivo (somente leitura) de uma sessão aberta fora do AgentRelay. */
@@ -142,6 +146,11 @@ export interface StartParams {
   cwd: string;
   prompt?: string;
   resumeNativeId?: string;
+  /**
+   * Com `resumeNativeId`: continua numa cópia (ID novo), deixando a original intacta. Serve para
+   * seguir pelo celular uma sessão que ainda está aberta no PC sem as duas escreverem no mesmo arquivo.
+   */
+  fork?: boolean;
   model?: string;
   permissionMode?: PermissionMode;
 }
