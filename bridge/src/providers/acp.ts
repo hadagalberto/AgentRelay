@@ -3,7 +3,7 @@
 // Especificação: https://agentclientprotocol.com
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { JsonRpcProcess, RpcPool, stringifyInput, truncate } from "./jsonrpc.js";
+import { cliEnv, JsonRpcProcess, RpcPool, stringifyInput, truncate } from "./jsonrpc.js";
 import type {
   AccountConfig,
   AgentProvider,
@@ -31,8 +31,7 @@ export interface AcpAgentSpec {
 }
 
 export function acpEnv(spec: AcpAgentSpec, account: AccountConfig): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  const env = cliEnv(account);
   if (account.profileDir && spec.profileEnv) Object.assign(env, spec.profileEnv(account.profileDir));
   return env;
 }

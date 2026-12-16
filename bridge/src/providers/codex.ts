@@ -3,7 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { JsonRpcProcess, RpcPool, stringifyInput, truncate } from "./jsonrpc.js";
+import { cliEnv, JsonRpcProcess, RpcPool, stringifyInput, truncate } from "./jsonrpc.js";
 import type {
   AccountConfig,
   AgentProvider,
@@ -37,8 +37,7 @@ export function codexHome(a: AccountConfig) {
 }
 
 export function codexEnv(a: AccountConfig): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  const env = cliEnv(a);
   if (a.profileDir) env.CODEX_HOME = a.profileDir;
   return env;
 }
@@ -370,6 +369,7 @@ export class CodexProvider implements AgentProvider {
     let policyDirty = false;
     let sessionReady = false; // thread criada/retomada
     let interruptRequested = false; // "Parar" chegou antes do ID do turno
+    let attempt = 0; // cada turn/start; respostas de tentativas antigas são ignoradas
     const queue: string[] = [];
     const announced = new Set<string>(); // ferramentas cuja linha "tool_use" já saiu
     const fileChanges = new Map<string, any>(); // itemId -> item, para descrever o pedido de aprovação
@@ -430,11 +430,15 @@ export class CodexProvider implements AgentProvider {
       const sentPolicy = !!body.approvalPolicy;
       sink.status("running");
       activeTurn = "pending";
+      const my = ++attempt;
       proc.request("turn/start", body, 60_000).then(
         (r) => {
-          if (activeTurn === "pending" && r?.turn?.id) gotTurnId(r.turn.id);
+          // O turno pode já ter terminado (e o próximo começado) antes desta resposta.
+          if (my === attempt && activeTurn === "pending" && r?.turn?.id) gotTurnId(r.turn.id);
         },
         (err) => {
+          // Tentativa antiga, ou o turno começou mesmo assim (turn/started chegou): não mexe na fila.
+          if (my !== attempt || activeTurn !== "pending") return;
           if (sentPolicy) policyDirty = true; // a política nova não chegou a valer: manda de novo
           activeTurn = undefined;
           interruptRequested = false;
@@ -603,6 +607,8 @@ export class CodexProvider implements AgentProvider {
           sink.status("running");
           return;
         case "turn/completed": {
+          // Conclusão de um turno que não é o atual (ex.: um que estourou o tempo de início).
+          if (p.turn?.id && activeTurn && activeTurn !== "pending" && p.turn.id !== activeTurn) return;
           activeTurn = undefined;
           abortApprovals();
           const t = p.turn ?? {};

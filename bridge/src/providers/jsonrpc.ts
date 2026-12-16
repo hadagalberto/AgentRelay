@@ -64,6 +64,22 @@ export function resolveCommand(command: string, env: Record<string, string | und
   throw err;
 }
 
+/** Chaves de API que fariam um CLI cobrar pela API em vez de usar o login da conta. */
+export const API_KEY_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"];
+/** Variáveis de uma sessão do Claude Code (ou do perfil dele) que não devem vazar para outros CLIs. */
+const FOREIGN_ENV = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR"];
+
+/**
+ * Ambiente para Codex/opencode/Antigravity: o do bridge sem as variáveis do Claude Code e, a
+ * menos que a conta peça `useApiKey`, sem chaves de API (o CLI usa o próprio login).
+ */
+export function cliEnv(account: { useApiKey?: boolean }): Record<string, string> {
+  const strip = account.useApiKey ? FOREIGN_ENV : [...FOREIGN_ENV, ...API_KEY_ENV];
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !strip.includes(k)) env[k] = v;
+  return env;
+}
+
 export function spawnCli(command: string, args: string[], opts: { env?: Record<string, string>; cwd?: string }) {
   return spawn(shellQuote(resolveCommand(command, opts.env)), args.map(shellQuote), {
     env: opts.env,

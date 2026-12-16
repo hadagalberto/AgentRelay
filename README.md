@@ -156,7 +156,7 @@ The config lives in `~/.agentrelay/config.json` (override with `--config` or the
 | `accounts[].command` | Path to the CLI executable when it is not on the `PATH` |
 | `accounts[].color` | Account colour in the app |
 | `accounts[].defaultModel` | Default model for new sessions |
-| `accounts[].useApiKey` | `true` keeps `ANTHROPIC_API_KEY` from the environment (API billing). By default it is removed so the subscription is used |
+| `accounts[].useApiKey` | `true` keeps API keys from the environment (`ANTHROPIC_API_KEY`, and for Codex/opencode/Antigravity also `OPENAI_API_KEY`/`CODEX_API_KEY`) for API billing. By default they are removed so the CLI's own login is used |
 | `projects` | Favourite folders offered when you create a session |
 | `defaultPermissionMode` | `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` |
 | `tailscale.enabled` | `"auto"` (use it if running), `true` or `false` |
