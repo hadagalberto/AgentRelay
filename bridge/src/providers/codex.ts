@@ -229,7 +229,8 @@ export class CodexProvider implements AgentProvider {
 
   private read<T>(account: AccountConfig, fn: (p: JsonRpcProcess) => Promise<T>) {
     return this.readers.use(
-      `${codexCommand(account)}\n${codexHome(account)}`,
+      // useApiKey muda o ambiente do processo: contas com política diferente não dividem o leitor.
+      `${codexCommand(account)}\n${codexHome(account)}\n${account.useApiKey ? "key" : ""}`,
       () => openAppServer(account, undefined, this.opts.prefixArgs),
       fn,
     );

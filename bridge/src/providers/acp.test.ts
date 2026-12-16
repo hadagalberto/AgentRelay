@@ -180,6 +180,13 @@ test("sessão nova: texto em pedaços vira uma mensagem, custo e modelo", async 
   run.send("modo?");
   await waitFor(() => results(s) === 3);
   assert.ok(s.events.some((e) => e.text === "modo=build modelo=fake/modelo-b"));
+  // Trocas seguidas sem esperar: aplicadas em ordem, e o prompt só sai depois delas.
+  const a = run.setPermissionMode!("plan");
+  const b = run.setPermissionMode!("default");
+  run.send("modo?");
+  await Promise.all([a, b]);
+  await waitFor(() => results(s) === 4);
+  assert.equal(s.events.filter((e) => e.text === "modo=build modelo=fake/modelo-b").length, 2);
   run.close();
 });
 

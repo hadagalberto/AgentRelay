@@ -258,7 +258,8 @@ export class AcpProvider implements AgentProvider {
   }
 
   private key(a: AccountConfig) {
-    return `${a.command || this.spec.command}\n${a.profileDir ?? ""}`;
+    // useApiKey muda o ambiente do processo: contas com política diferente não dividem o leitor.
+    return `${a.command || this.spec.command}\n${a.profileDir ?? ""}\n${a.useApiKey ? "key" : ""}`;
   }
 
   private read<T>(account: AccountConfig, fn: (r: { proc: JsonRpcProcess; caps: AgentCaps }) => Promise<T>) {
@@ -343,6 +344,8 @@ export class AcpProvider implements AgentProvider {
     let mode = params.permissionMode;
     let prompting = false;
     let sessionReady = false; // sessão criada e modo/modelo aplicados
+    let modeChain: Promise<unknown> = Promise.resolve(); // trocas de modo, uma de cada vez
+    let modeChanges = 0; // trocas pedidas e não concluídas: nenhum prompt sai enquanto houver
     let planBlocked = false; // "Planejar" pedido mas não aplicado: nada é enviado até trocar o modo
     let replaying = false; // session/load reenvia o histórico, que o hub já mostrou
     const queue: string[] = [];
@@ -384,7 +387,10 @@ export class AcpProvider implements AgentProvider {
       if (target === current) return true;
       if (opt) {
         const r = await proc.request("session/set_config_option", { sessionId, configId: opt.id, value: target }, 30_000);
-        if (Array.isArray(r?.configOptions)) configOptions = r.configOptions;
+        if (Array.isArray(r?.configOptions)) {
+          configOptions = r.configOptions;
+          if (modeOption()?.currentValue !== target) throw new Error(`o ${spec.label} não aceitou o modo ${target}`);
+        }
       } else {
         await proc.request("session/set_mode", { sessionId, modeId: target }, 30_000);
         if (modes) modes.currentModeId = target;
@@ -563,8 +569,8 @@ export class AcpProvider implements AgentProvider {
 
     /** Único caminho que envia prompts: um por vez, só com a sessão pronta. */
     function pump() {
-      if (closed || !proc?.alive || !sessionReady || prompting) return;
-      if (planBlocked) {
+      if (closed || !proc?.alive || !sessionReady || prompting || modeChanges > 0) return;
+      if (planBlocked && queue.length) {
         queue.length = 0; // fora do modo plano o pedido não roda; o usuário troca o modo e reenvia
         sink.event({ kind: "error", text: `O ${spec.label} não está no modo Planejar; troque o modo antes de enviar.` });
         sink.status("idle");
@@ -587,23 +593,37 @@ export class AcpProvider implements AgentProvider {
         await ready.catch(() => undefined);
         if (proc && sessionId && prompting) proc.notify("session/cancel", { sessionId });
       },
-      setPermissionMode: async (m) => {
-        await ready;
-        const prev = mode;
-        mode = m;
-        if (prev !== "plan" && m !== "plan") {
-          planBlocked = false; // os outros modos valem nas respostas de permissão
-          return;
-        }
-        const ok = await applyMode().catch((e) => {
-          mode = prev;
-          throw e;
+      setPermissionMode: (m) => {
+        // Uma troca por vez: a seguinte só lê o modo atual depois da anterior terminar.
+        modeChanges++; // já conta aqui, para um envio logo em seguida esperar a troca
+        const run = modeChain.then(async () => {
+          await ready;
+          const prev = mode;
+          mode = m;
+          if (prev !== "plan" && m !== "plan") {
+            planBlocked = false; // os outros modos valem nas respostas de permissão
+            return;
+          }
+          const ok = await applyMode().catch((e) => {
+            mode = prev;
+            // Saindo do plano sem confirmação: o agente pode já estar fora dele, então
+            // nada é enviado até uma troca confirmada.
+            if (prev === "plan") planBlocked = true;
+            throw e;
+          });
+          if (!ok) {
+            mode = prev;
+            throw new Error(`O ${spec.label} não tem modo Planejar`);
+          }
+          planBlocked = false;
         });
-        if (!ok) {
-          mode = prev;
-          throw new Error(`O ${spec.label} não tem modo Planejar`);
-        }
-        planBlocked = false;
+        const done = () => {
+          modeChanges--;
+          pump();
+        };
+        run.then(done, done);
+        modeChain = run.catch(() => undefined);
+        return run;
       },
       setModel: async (m) => {
         await ready;

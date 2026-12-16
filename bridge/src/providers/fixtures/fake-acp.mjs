@@ -77,6 +77,8 @@ async function handle(m) {
     case "session/close":
       return {};
     case "session/set_mode":
+      // Entrar no plano demora um pouco (testa trocas de modo seguidas).
+      if (p.modeId === "plan") await new Promise((r) => setTimeout(r, 100));
       mode = p.modeId;
       return {};
     case "session/set_config_option":
