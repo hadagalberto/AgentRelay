@@ -336,6 +336,9 @@ export class CodexProvider implements AgentProvider {
           }
           cursor = res?.nextCursor;
         } while ((!reachedSeen || missingPending()) && cursor && ++pages < 30);
+        // Pendente que ficou além de 30 páginas (3000 itens mais novos): para de procurar, senão
+        // toda volta varreria as 30 páginas. A conclusão dele aparece ao reabrir a sessão.
+        if (reachedSeen || !cursor) for (const id of pending) if (!met.has(id)) pending.delete(id);
         fresh.reverse();
         const evs: EventOut[] = [];
         for (const it of fresh) {
