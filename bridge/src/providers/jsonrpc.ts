@@ -40,7 +40,8 @@ export function shellQuote(a: string) {
 /**
  * No Windows, o cmd.exe procura um nome simples primeiro na pasta atual (a pasta do projeto).
  * Para um `claude.cmd` dentro do projeto não rodar no lugar do CLI da conta, resolvemos o
- * nome pelo PATH antes. Fora do Windows o spawn já não olha a pasta atual.
+ * nome pelo PATH antes (e falhamos com ENOENT se ele não estiver lá). Fora do Windows o spawn
+ * já não olha a pasta atual.
  */
 export function resolveCommand(command: string, env: Record<string, string | undefined> = process.env): string {
   if (!isWin || isAbsolute(command) || /[\\/]/.test(command)) return command;
@@ -57,7 +58,10 @@ export function resolveCommand(command: string, env: Record<string, string | und
       }
     }
   }
-  return command; // não achou: o erro de "comando não encontrado" explica
+  // Não achou: não devolve o nome simples, senão o cmd.exe ainda o procuraria na pasta atual.
+  const err: NodeJS.ErrnoException = new Error(`${command}: comando não encontrado no PATH`);
+  err.code = "ENOENT";
+  throw err;
 }
 
 export function spawnCli(command: string, args: string[], opts: { env?: Record<string, string>; cwd?: string }) {

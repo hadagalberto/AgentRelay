@@ -287,10 +287,16 @@ export class CodexProvider implements AgentProvider {
     onEvents: (events: EventOut[], reset: boolean) => void,
   ): Promise<TranscriptFollow> {
     const seen = new Set<string>();
+    // Itens ainda em andamento: ficam fora de `seen` e são procurados até concluírem, mesmo que
+    // um item mais novo já tenha concluído antes deles (e esteja acima na lista).
+    const pending = new Set<string>();
     const initialItems = await this.read(account, (p) => this.items(p, nativeId));
     const initial: EventOut[] = [];
     for (const { id, item } of initialItems) {
-      if (item.status === "inProgress") continue; // volta completo na próxima consulta
+      if (item.status === "inProgress") {
+        pending.add(id); // volta completo numa próxima consulta
+        continue;
+      }
       seen.add(id);
       initial.push(...normalizeCodexItem(item));
     }
@@ -305,6 +311,8 @@ export class CodexProvider implements AgentProvider {
         let cursor: string | null | undefined;
         let pages = 0;
         let reachedSeen = false;
+        const met = new Set<string>(); // pendentes encontrados nesta volta
+        const missingPending = () => [...pending].some((id) => !met.has(id));
         do {
           const res = await this.read(account, (p) =>
             p.request("thread/items/list", { threadId: nativeId, cursor, limit: 100, sortDirection: "desc" }, 30_000),
@@ -314,17 +322,25 @@ export class CodexProvider implements AgentProvider {
             if (!it?.id) continue;
             if (seen.has(it.id)) {
               reachedSeen = true;
-              break;
+              if (!missingPending()) break;
+              continue;
             }
-            if (it.status === "inProgress") continue;
+            if (pending.has(it.id)) met.add(it.id);
+            else if (reachedSeen) continue; // abaixo do limite só interessam os pendentes
+            if (it.status === "inProgress") {
+              pending.add(it.id);
+              met.add(it.id);
+              continue;
+            }
             fresh.push(it);
           }
           cursor = res?.nextCursor;
-        } while (!reachedSeen && cursor && ++pages < 30);
+        } while ((!reachedSeen || missingPending()) && cursor && ++pages < 30);
         fresh.reverse();
         const evs: EventOut[] = [];
         for (const it of fresh) {
           seen.add(it.id);
+          pending.delete(it.id);
           evs.push(...normalizeCodexItem(it));
         }
         if (evs.length && !stopped) onEvents(evs, false);

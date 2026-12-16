@@ -37,10 +37,19 @@ const old = [
 const extra = () => {
   const f = process.env.FAKE_CODEX_EXTRA;
   if (!f || !existsSync(f)) return [];
-  return readFileSync(f, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l));
+  return (
+    readFileSync(f, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      // A mesma ID de novo atualiza o item no lugar (ex.: inProgress → completed), como no Codex.
+      .reduce((acc, it) => {
+        const i = acc.findIndex((x) => x.id === it.id);
+        if (i >= 0) acc[i] = it;
+        else acc.push(it);
+        return acc;
+      }, [])
+  );
 };
 
 async function runTurn(turnId, text) {

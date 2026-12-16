@@ -151,6 +151,25 @@ test("acompanhar ao vivo entrega só os itens novos", async () => {
   }
 });
 
+test("acompanhar ao vivo: item antigo que conclui depois de um mais novo também chega", async () => {
+  const got: Omit<ChatEvent, "id" | "ts">[] = [];
+  const add = (it: object) => appendFileSync(extraFile, JSON.stringify(it) + "\n");
+  add({ type: "agentMessage", id: "p1", text: "parcial", status: "inProgress" });
+  const f = await provider.followTranscript(account, "t0", (evs) => got.push(...evs));
+  try {
+    add({ type: "agentMessage", id: "q1", text: "depois" });
+    await waitFor(() => got.length === 1);
+    add({ type: "agentMessage", id: "p1", text: "antes", status: "completed" });
+    await waitFor(() => got.length === 2);
+    assert.deepEqual(got, [
+      { kind: "assistant", text: "depois" },
+      { kind: "assistant", text: "antes" },
+    ]);
+  } finally {
+    f.stop();
+  }
+});
+
 test("sessão nova: turno simples, política inicial e fila", async () => {
   const s = makeSink();
   const run = start(account, { cwd: dir, prompt: "policy?", permissionMode: "default" }, s.sink);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CLI do AgentRelay. `agentrelay` sem argumentos faz o setup na primeira vez e
 // depois só inicia o servidor.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -146,10 +146,19 @@ function cliArgs(command: string, args: string[], env?: Record<string, string>) 
   return [shellQuote(resolveCommand(command, env ?? process.env)), args.map(shellQuote)] as const;
 }
 
+/** Roda o CLI e espera. Um comando que não está no PATH vira um resultado com erro ENOENT. */
+function runCli(command: string, args: string[], env?: Record<string, string>): SpawnSyncReturns<string> {
+  let resolved: readonly [string, string[]];
+  try {
+    resolved = cliArgs(command, args, env);
+  } catch (e) {
+    return { pid: 0, output: [], status: null, signal: null, stdout: "", stderr: "", error: e as Error };
+  }
+  return spawnSync(resolved[0], resolved[1], { env, encoding: "utf8", shell: isWin, timeout: 30_000 });
+}
+
 function hasCli(command: string): boolean {
-  const [cmd, args] = cliArgs(command, ["--version"]);
-  const r = spawnSync(cmd, args, { encoding: "utf8", shell: isWin, timeout: 30_000 });
-  return r.status === 0;
+  return runCli(command, ["--version"]).status === 0;
 }
 
 function hasClaude(): boolean {
@@ -177,10 +186,7 @@ function cliMissing(r: ReturnType<typeof spawnSync>) {
 function authStatus(account: AccountConfig): AuthInfo {
   const cli = providerCli(account.provider);
   const env = cli.env(account);
-  const run = (args: string[]) => {
-    const [cmd, quoted] = cliArgs(cmdOf(account), args, env);
-    return spawnSync(cmd, quoted, { env, encoding: "utf8", shell: isWin, timeout: 30_000 });
-  };
+  const run = (args: string[]) => runCli(cmdOf(account), args, env);
   switch (account.provider) {
     case "claude": {
       const r = run(["auth", "status", "--json"]);
@@ -242,12 +248,18 @@ function login(account: AccountConfig): Promise<number> {
   console.log(c.cyan(`\nAbrindo o login da conta "${account.name}" (${cli.label})…`));
   return new Promise((res) => {
     const env = cli.env(account);
-    const [cmd, args] = cliArgs(cmdOf(account), cli.loginArgs, env);
-    const child = spawn(cmd, args, { env, stdio: "inherit", shell: isWin });
-    child.on("error", (e) => {
+    const failed = (e: Error) => {
       console.log(c.red(`Não consegui abrir \`${cmdOf(account)}\`: ${e.message}. Instale com: ${cli.install}`));
       res(1);
-    });
+    };
+    let cmd: string, args: string[];
+    try {
+      [cmd, args] = cliArgs(cmdOf(account), cli.loginArgs, env);
+    } catch (e) {
+      return failed(e as Error);
+    }
+    const child = spawn(cmd, args, { env, stdio: "inherit", shell: isWin });
+    child.on("error", failed);
     child.on("exit", (code) => res(code ?? 0));
   });
 }
@@ -325,6 +337,14 @@ function persistAccount(
       acc.id = uniqueId(f, acc.id);
       acc.profileDir = extraDir(acc.provider, acc.id);
     }
+    // Provider sem pasta por conta (Antigravity): o login é um só por computador. Revalida aqui,
+    // com o config relido, porque outro processo pode ter cadastrado uma enquanto este perguntava o nome.
+    const other = !providerCli(acc.provider).dirPrefix && f.accounts.find((a) => a.provider === acc.provider);
+    if (other && opts.dedupDir) return false; // setup: mantém o cadastro que já existe
+    if (other)
+      throw new Error(
+        `Já existe uma conta do ${providerCli(acc.provider).label} ("${other.id}"): o login dele é um só por computador.`,
+      );
     if (
       opts.dedupDir &&
       f.accounts.some((a) => a.provider === acc.provider && sameDir(a.profileDir, acc.profileDir, acc.provider))

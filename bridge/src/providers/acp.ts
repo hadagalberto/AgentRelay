@@ -344,6 +344,7 @@ export class AcpProvider implements AgentProvider {
     let mode = params.permissionMode;
     let prompting = false;
     let sessionReady = false; // sessão criada e modo/modelo aplicados
+    let planBlocked = false; // "Planejar" pedido mas não aplicado: nada é enviado até trocar o modo
     let replaying = false; // session/load reenvia o histórico, que o hub já mostrou
     const queue: string[] = [];
     const permissions = new Set<AbortController>();
@@ -490,6 +491,7 @@ export class AcpProvider implements AgentProvider {
       if (!applied && mode === "plan") {
         // Não roda o pedido fora do modo plano: o usuário decide o que fazer.
         queue.length = 0;
+        planBlocked = true;
         sink.event({
           kind: "error",
           text: `O ${spec.label} não entrou no modo Planejar; a mensagem não foi enviada. Troque o modo e envie de novo.`,
@@ -563,6 +565,12 @@ export class AcpProvider implements AgentProvider {
     /** Único caminho que envia prompts: um por vez, só com a sessão pronta. */
     function pump() {
       if (closed || !proc?.alive || !sessionReady || prompting) return;
+      if (planBlocked) {
+        queue.length = 0; // fora do modo plano o pedido não roda; o usuário troca o modo e reenvia
+        sink.event({ kind: "error", text: `O ${spec.label} não está no modo Planejar; troque o modo antes de enviar.` });
+        sink.status("idle");
+        return;
+      }
       const next = queue.shift();
       if (next !== undefined) prompt(next);
       else sink.status("idle");
@@ -584,7 +592,10 @@ export class AcpProvider implements AgentProvider {
         await ready;
         const prev = mode;
         mode = m;
-        if (prev !== "plan" && m !== "plan") return; // os outros modos valem nas respostas de permissão
+        if (prev !== "plan" && m !== "plan") {
+          planBlocked = false; // os outros modos valem nas respostas de permissão
+          return;
+        }
         const ok = await applyMode().catch((e) => {
           mode = prev;
           throw e;
@@ -593,6 +604,7 @@ export class AcpProvider implements AgentProvider {
           mode = prev;
           throw new Error(`O ${spec.label} não tem modo Planejar`);
         }
+        planBlocked = false;
       },
       setModel: async (m) => {
         await ready;

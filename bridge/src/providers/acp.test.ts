@@ -253,6 +253,11 @@ test("sem modo plano: não envia o pedido e recusa trocar para Planejar", async 
   await waitFor(() => s.status === "idle");
   assert.equal(results(s), 0, "o pedido não roda fora do modo plano");
   assert.ok(s.events.some((e) => e.kind === "error" && /Planejar/.test(String(e.text))));
+  // Continua em "Planejar" sem o agente ter o modo: um envio novo também não roda.
+  const errs = s.events.filter((e) => e.kind === "error").length;
+  run.send("de novo");
+  await waitFor(() => s.events.filter((e) => e.kind === "error").length > errs);
+  assert.equal(results(s), 0, "o envio seguinte também não roda fora do modo plano");
   await assert.rejects(run.setPermissionMode!("plan"), /Planejar/);
   await run.setPermissionMode!("default");
   run.send("oi");
