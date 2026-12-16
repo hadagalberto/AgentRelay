@@ -272,6 +272,9 @@ export class Hub extends EventEmitter {
     const account = this.account(accountId);
     const provider = this.provider(account);
     if (!existsSync(params.cwd) || !statSync(params.cwd).isDirectory()) throw new Error(`Pasta não existe no PC: ${params.cwd}`);
+    // Só o Claude Code sabe continuar numa cópia (forkSession); nos outros, retomar seria a mesma sessão.
+    if (params.fork && account.provider !== "claude")
+      throw new Error(`Continuar numa cópia ainda não funciona com ${account.provider}. Feche a sessão no PC e use Assumir.`);
 
     const now = Date.now();
     const id = randomUUID();
