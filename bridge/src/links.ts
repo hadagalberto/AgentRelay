@@ -30,8 +30,6 @@ export interface LinkInfo {
 
 /** Pedido sem resposta some depois disso (respondido no terminal, por exemplo). */
 export const PERMISSION_TTL_MS = 15 * 60_000;
-/** Linhas da transcrição que chegam até este tempo depois do pedido não o encerram. */
-export const SETTLE_GRACE_MS = 1500;
 
 /** IDs de sessão do Claude Code: UUID (mesma regra de findTranscriptFile). */
 const NATIVE_ID = /^[0-9a-zA-Z-]{8,64}$/;
@@ -138,18 +136,17 @@ export class ChannelLinks extends EventEmitter {
   }
 
   /**
-   * Chegou um resultado de ferramenta na transcrição: os pedidos abertos já foram respondidos no
-   * terminal, porque um pedido trava a ferramenta até a resposta. Mensagens do usuário não contam
-   * (o eco de uma mensagem do celular chega com o pedido ainda aberto).
+   * Um resultado de ferramenta foi gravado na transcrição em `writtenAt`: os pedidos abertos antes
+   * disso já foram respondidos no terminal, porque um pedido trava a ferramenta até a resposta.
+   * Usa a hora gravada na linha, não a da entrega, para uma linha antiga lida com atraso não
+   * apagar um pedido novo. Mensagens do usuário não contam (o eco do celular chega com o pedido aberto).
    */
-  settle(nativeId: string) {
+  settle(nativeId: string, writtenAt: number) {
     const l = this.links.get(nativeId);
-    if (!l || !l.pending.size) return;
-    // Margem para a linha da transcrição que chegou junto com um pedido novo não apagá-lo.
-    const before = Date.now() - SETTLE_GRACE_MS;
+    if (!l || !l.pending.size || !Number.isFinite(writtenAt)) return;
     let changed = false;
     for (const [id, r] of l.pending)
-      if (r.createdAt < before) {
+      if (r.createdAt < writtenAt) {
         l.pending.delete(id);
         changed = true;
       }

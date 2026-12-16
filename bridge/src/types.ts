@@ -62,6 +62,8 @@ export interface ChatEvent {
   isError?: boolean;
   costUsd?: number;
   durationMs?: number;
+  /** Quando a linha foi gravada na transcrição (ms). Só nos eventos lidos do .jsonl. */
+  at?: number;
 }
 
 export interface Question {

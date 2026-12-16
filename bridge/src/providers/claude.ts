@@ -121,7 +121,8 @@ export function normalizeTranscriptLines(lines: unknown[]): Omit<ChatEvent, "id"
     if (m.isSidechain || m.parent_tool_use_id) continue;
     // Metadados ficam de fora, menos as mensagens do celular (o canal pode gravá-las assim).
     if (m.isMeta && (m.type !== "user" || unwrapAppMessage(textOf(m.message?.content)) === undefined)) continue;
-    out.push(...normalizeMessage(m));
+    const at = typeof m.timestamp === "string" ? Date.parse(m.timestamp) : NaN;
+    for (const ev of normalizeMessage(m)) out.push(Number.isFinite(at) ? { ...ev, at } : ev);
   }
   return out;
 }

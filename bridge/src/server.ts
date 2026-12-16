@@ -201,8 +201,12 @@ export function startServer(cfg: BridgeConfig) {
       let f: Awaited<ReturnType<typeof hub.follow>>;
       try {
         f = await hub.follow(accountId, nativeId, (events, reset) => {
-          // Ferramenta terminou: um pedido de permissão aberto já foi respondido no terminal.
-          if (events.some((e) => e.kind === "tool_result")) links.settle(nativeId);
+          // Ferramenta terminou: um pedido de permissão aberto antes disso já foi respondido no
+          // terminal. A carga inicial (reset) é só histórico e não encerra nada.
+          if (!reset) {
+            const at = Math.max(...events.map((e) => (e.kind === "tool_result" && e.at) || 0));
+            if (at > 0) links.settle(nativeId, at);
+          }
           send(c, { type: "follow_event", accountId, nativeId, events, reset });
         });
       } catch (e) {

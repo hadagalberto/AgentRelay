@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localBridgeUrl } from "./channel.js";
-import { ChannelLinks, SETTLE_GRACE_MS, type ToChannel } from "./links.js";
+import { ChannelLinks, type ToChannel } from "./links.js";
 
 const ID = "0e58e4dd-5594-41eb-8e7c-de06ae74347e";
 
@@ -65,15 +65,14 @@ test("pedido de permissão vai para o celular e a resposta volta ao canal", () =
   assert.throws(() => links.respond(ID, "abcde", false), /já respondido/);
 });
 
-test("settle limpa pedidos respondidos no terminal, mas não um que acabou de chegar", () => {
+test("settle limpa pedidos respondidos no terminal, mas não por uma linha gravada antes do pedido", () => {
   const { links, ch } = setup();
   ch.receive({ type: "hello", sessionId: ID });
   ch.receive({ type: "permission_request", request_id: "abcde", tool_name: "Bash", description: "x", input_preview: "{}" });
-  links.settle(ID);
+  const createdAt = links.info(ID).permissions[0].createdAt;
+  links.settle(ID, createdAt - 5_000); // linha antiga entregue com atraso
   assert.equal(links.info(ID).permissions.length, 1);
-  const req = links.info(ID).permissions[0];
-  req.createdAt -= SETTLE_GRACE_MS + 10; // mesmo objeto guardado no mapa
-  links.settle(ID);
+  links.settle(ID, createdAt + 1);
   assert.equal(links.info(ID).permissions.length, 0);
 });
 
