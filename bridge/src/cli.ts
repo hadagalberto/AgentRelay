@@ -2,7 +2,7 @@
 // CLI do AgentRelay. `agentrelay` sem argumentos faz o setup na primeira vez e
 // depois só inicia o servidor.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -473,7 +473,7 @@ function projectRemove() {
 
 /** Aspas para o cmd.exe (o spawn com shell no Windows junta os argumentos com espaço). */
 function winQuote(arg: string) {
-  return /[\s"&|<>^()%!]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
+  return arg === "" || /[\s"&|<>^()%!]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
 }
 
 /**
@@ -495,11 +495,15 @@ async function claudeCmd() {
   const self = fileURLToPath(import.meta.url);
   const args = self.endsWith(".ts") ? ["--import", "tsx", self] : [self];
   args.push("channel", "--config", CONFIG_PATH);
-  const mcpFile = join(DATA_DIR, "channel-mcp.json");
+  // Um arquivo por execução: duas sessões abertas juntas (com --config diferentes) não trocam de bridge.
+  const mcpFile = join(DATA_DIR, `channel-mcp-${process.pid}.json`);
   mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(mcpFile, JSON.stringify({ mcpServers: { [CHANNEL_NAME]: { command: process.execPath, args } } }, null, 2) + "\n");
+  const cleanup = () => rmSync(mcpFile, { force: true });
 
-  const claudeArgs = ["--mcp-config", mcpFile, "--dangerously-load-development-channels", `server:${CHANNEL_NAME}`, ...pos.slice(2), ...passthrough];
+  // As opções do canal vão por último: --dangerously-load-development-channels aceita uma lista e
+  // engoliria um prompt que viesse logo depois dela.
+  const claudeArgs = [...pos.slice(2), ...passthrough, "--mcp-config", mcpFile, "--dangerously-load-development-channels", `server:${CHANNEL_NAME}`];
   console.log(c.dim(`AgentRelay: abrindo o Claude Code (conta "${acc.name}") ligado ao celular.`));
   console.log(c.dim('Confirme o aviso "development channels" com "I am using this for local development".\n'));
   const child = spawn("claude", isWin ? claudeArgs.map(winQuote) : claudeArgs, {
@@ -507,8 +511,14 @@ async function claudeCmd() {
     stdio: "inherit",
     shell: isWin,
   });
-  child.on("error", (e) => fail(`Não consegui abrir o Claude Code: ${e.message}`));
-  child.on("exit", (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
+  child.on("error", (e) => {
+    cleanup();
+    fail(`Não consegui abrir o Claude Code: ${e.message}`);
+  });
+  child.on("exit", (code, signal) => {
+    cleanup();
+    process.exit(signal ? 1 : (code ?? 0));
+  });
   // Ctrl+C vai para o Claude Code (mesmo grupo de processos); o AgentRelay só espera ele sair.
   process.on("SIGINT", () => undefined);
 }

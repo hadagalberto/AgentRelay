@@ -271,7 +271,7 @@ class DemoBridge {
     switch (type) {
       case "hello":
         return {
-          server: { name: DEMO_HOST.name, version: "demo", platform: "win32" },
+          server: { name: DEMO_HOST.name, version: "demo", platform: "win32", features: ["fork", "pc_link"] },
           accounts: ACCOUNTS,
           projects: PROJECTS,
           sessions: [...this.sessions.values()].map((s) => s.info),

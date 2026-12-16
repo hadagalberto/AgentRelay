@@ -98,3 +98,17 @@ test("localBridgeUrl usa o loopback quando o bridge escuta em todas as interface
   assert.equal(localBridgeUrl({ host: "100.64.0.1", port: 2 }), "ws://100.64.0.1:2/channel");
   assert.equal(localBridgeUrl({ host: "::1", port: 3 }), "ws://[::1]:3/channel");
 });
+
+test("resposta que o canal não aceitou mantém o pedido aberto", () => {
+  const links = new ChannelLinks();
+  let open = true;
+  const ch = links.attach(() => {
+    if (!open) throw new Error("fechando");
+  });
+  ch.receive({ type: "hello", sessionId: ID });
+  ch.receive({ type: "permission_request", request_id: "abcde", tool_name: "Bash", description: "x", input_preview: "{}" });
+  open = false;
+  assert.throws(() => links.respond(ID, "abcde", true), /fechando/);
+  assert.equal(links.info(ID).permissions.length, 1);
+  assert.throws(() => links.send(ID, "oi"), /fechando/);
+});

@@ -87,7 +87,8 @@ export interface PcLink {
 }
 
 export interface HelloData {
-  server: { name: string; version: string; platform: string };
+  /** `features`: o que o bridge sabe fazer ("fork", "pc_link"). Bridges antigos não mandam. */
+  server: { name: string; version: string; platform: string; features?: string[] };
   accounts: Account[];
   projects: Project[];
   sessions: SessionInfo[];

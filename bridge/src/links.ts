@@ -130,14 +130,17 @@ export class ChannelLinks extends EventEmitter {
   respond(nativeId: string, requestId: string, allow: boolean) {
     const l = this.links.get(nativeId);
     if (!l) throw new Error("A sessão não está mais ligada no PC");
-    if (!l.pending.delete(requestId)) throw new Error("Pedido já respondido ou expirado");
+    if (!l.pending.has(requestId)) throw new Error("Pedido já respondido ou expirado");
+    // Só tira o pedido da lista se o canal aceitou a resposta.
     l.send({ type: "verdict", request_id: requestId, behavior: allow ? "allow" : "deny" });
+    l.pending.delete(requestId);
     this.emit("change", nativeId, this.info(nativeId));
   }
 
   /**
-   * A sessão andou (resultado de ferramenta ou mensagem nova na transcrição): os pedidos
-   * abertos já foram respondidos no terminal, porque um pedido trava a sessão até a resposta.
+   * Chegou um resultado de ferramenta na transcrição: os pedidos abertos já foram respondidos no
+   * terminal, porque um pedido trava a ferramenta até a resposta. Mensagens do usuário não contam
+   * (o eco de uma mensagem do celular chega com o pedido ainda aberto).
    */
   settle(nativeId: string) {
     const l = this.links.get(nativeId);

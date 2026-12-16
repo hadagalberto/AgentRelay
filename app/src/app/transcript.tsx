@@ -34,6 +34,8 @@ export default function Transcript() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const online = useStore((s) => s.hostState[hostId]?.conn === "online");
+  // Bridge antigo ignoraria o "fork" e assumiria a sessão original: só oferece a cópia se ele sabe fazer.
+  const canFork = useStore((s) => !!s.hostState[hostId]?.server?.features?.includes("fork"));
   const setFocused = useStore((s) => s.setFocused);
   const insets = useSafeAreaInsets();
   const focusKey = sessionKey(hostId, `pc:${nativeId}`);
@@ -226,7 +228,12 @@ export default function Transcript() {
             />
             <Button
               title="Continuar numa cópia"
-              onPress={() => resume(true)}
+              onPress={() =>
+                canFork
+                  ? resume(true)
+                  : Alert.alert("Atualize o AgentRelay no PC", "Continuar numa cópia precisa da versão nova do bridge (npm i -g @hadagalberto.junior/agentrelay).")
+              }
+              kind={canFork ? "primary" : "secondary"}
               loading={resuming === "fork"}
               disabled={!!resuming}
               style={{ flex: 1.6 }}

@@ -27,8 +27,14 @@ export function printPairing(token: string, endpoints: Endpoint[]) {
   console.log(`Ou cole este link no app:\n${link}\n`);
 }
 
-function isLoopback(addr?: string) {
-  return !!addr && (addr === "::1" || addr.startsWith("127.") || addr.startsWith("::ffff:127."));
+/**
+ * Conexão vinda desta máquina: loopback, ou origem igual ao endereço local do socket (bridge com
+ * --host num IP específico; um cliente remoto não tem como origem o IP local da conexão).
+ */
+function isLocalPeer(remote?: string, local?: string) {
+  if (!remote) return false;
+  if (remote === "::1" || remote.startsWith("127.") || remote.startsWith("::ffff:127.")) return true;
+  return !!local && remote === local;
 }
 
 export function startServer(cfg: BridgeConfig) {
@@ -64,7 +70,7 @@ export function startServer(cfg: BridgeConfig) {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const isChannel = path === "/channel";
     if (path !== "/ws" && path !== "/" && !isChannel) return socket.destroy();
-    if (!authorized(req) || (isChannel && !isLoopback(req.socket.remoteAddress))) {
+    if (!authorized(req) || (isChannel && !isLocalPeer(req.socket.remoteAddress, req.socket.localAddress))) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       return socket.destroy();
     }
@@ -99,8 +105,12 @@ export function startServer(cfg: BridgeConfig) {
 
   channelWss.on("connection", (ws) => {
     const ch = links.attach((m) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+      // Canal fechando: avisa quem mandou em vez de descartar em silêncio.
+      if (ws.readyState !== WebSocket.OPEN) throw new Error("A sessão está se desligando do AgentRelay no PC");
+      ws.send(JSON.stringify(m));
     });
+    // Frame inválido ou grande demais vira "error" no socket; sem listener derrubaria o bridge.
+    ws.on("error", () => ws.terminate());
     ws.on("message", (raw) => {
       try {
         ch.receive(JSON.parse(raw.toString()) as FromChannel);
@@ -136,7 +146,8 @@ export function startServer(cfg: BridgeConfig) {
   type Handler = (c: Client, m: any) => Promise<unknown> | unknown;
   const handlers: Record<string, Handler> = {
     hello: () => ({
-      server: { name: hostname(), version: VERSION, platform: process.platform },
+      // features: o que este bridge sabe fazer, para o app não pedir algo que um bridge antigo ignoraria.
+      server: { name: hostname(), version: VERSION, platform: process.platform, features: ["fork", "pc_link"] },
       accounts: hub.accounts(),
       projects: hub.projects(),
       sessions: hub.list(),
@@ -183,8 +194,8 @@ export function startServer(cfg: BridgeConfig) {
       let f: Awaited<ReturnType<typeof hub.follow>>;
       try {
         f = await hub.follow(accountId, nativeId, (events, reset) => {
-          // A sessão andou: um pedido de permissão aberto já foi respondido no terminal.
-          if (events.some((e) => e.kind === "tool_result" || e.kind === "user")) links.settle(nativeId);
+          // Ferramenta terminou: um pedido de permissão aberto já foi respondido no terminal.
+          if (events.some((e) => e.kind === "tool_result")) links.settle(nativeId);
           send(c, { type: "follow_event", accountId, nativeId, events, reset });
         });
       } catch (e) {
@@ -239,6 +250,7 @@ export function startServer(cfg: BridgeConfig) {
     clients.add(c);
     console.log(`[ws] app conectado de ${req.socket.remoteAddress} (${clients.size} conectado(s))`);
     ws.on("pong", () => (c.alive = true));
+    ws.on("error", () => ws.terminate()); // o "close" em seguida faz a limpeza
     ws.on("close", () => {
       clients.delete(c);
       for (const stop of c.follows.values()) stop();
