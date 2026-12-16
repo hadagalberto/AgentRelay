@@ -181,12 +181,14 @@ test("sessão nova: texto em pedaços vira uma mensagem, custo e modelo", async 
   await waitFor(() => results(s) === 3);
   assert.ok(s.events.some((e) => e.text === "modo=build modelo=fake/modelo-b"));
   // Trocas seguidas sem esperar: aplicadas em ordem, e o prompt só sai depois delas.
+  // Termina em Planejar (diferente do modo atual): um prompt que saísse antes responderia "build".
   const a = run.setPermissionMode!("plan");
   const b = run.setPermissionMode!("default");
+  const c = run.setPermissionMode!("plan");
   run.send("modo?");
-  await Promise.all([a, b]);
+  await Promise.all([a, b, c]);
   await waitFor(() => results(s) === 4);
-  assert.equal(s.events.filter((e) => e.text === "modo=build modelo=fake/modelo-b").length, 2);
+  assert.equal(s.events.filter((e) => e.text === "modo=plan modelo=fake/modelo-b").length, 2);
   run.close();
 });
 

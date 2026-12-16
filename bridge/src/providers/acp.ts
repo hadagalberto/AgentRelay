@@ -259,7 +259,7 @@ export class AcpProvider implements AgentProvider {
 
   private key(a: AccountConfig) {
     // useApiKey muda o ambiente do processo: contas com política diferente não dividem o leitor.
-    return `${a.command || this.spec.command}\n${a.profileDir ?? ""}\n${a.useApiKey ? "key" : ""}`;
+    return JSON.stringify([a.command || this.spec.command, a.profileDir ?? "", !!a.useApiKey]);
   }
 
   private read<T>(account: AccountConfig, fn: (r: { proc: JsonRpcProcess; caps: AgentCaps }) => Promise<T>) {

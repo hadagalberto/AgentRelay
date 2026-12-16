@@ -156,7 +156,7 @@ Fica em `~/.agentrelay/config.json` (troque com `--config` ou com a variável `A
 | `accounts[].command` | Caminho do executável do CLI quando ele não está no `PATH` |
 | `accounts[].color` | Cor da conta no app |
 | `accounts[].defaultModel` | Modelo padrão das sessões novas |
-| `accounts[].useApiKey` | `true` mantém as chaves de API do ambiente (`ANTHROPIC_API_KEY` e, para Codex/opencode/Antigravity, também `OPENAI_API_KEY`/`CODEX_API_KEY`) para cobrança por API. Por padrão elas são removidas para usar o login do próprio CLI |
+| `accounts[].useApiKey` | `true` mantém as chaves de API do ambiente (`ANTHROPIC_API_KEY` e, para Codex/opencode/Antigravity, também `OPENAI_API_KEY`/`CODEX_API_KEY`/`GEMINI_API_KEY`/`GOOGLE_API_KEY`) para cobrança por API. Por padrão elas são removidas para usar o login do próprio CLI |
 | `projects` | Pastas favoritas oferecidas ao criar uma sessão |
 | `defaultPermissionMode` | `default`, `acceptEdits`, `plan`, `auto` ou `bypassPermissions` |
 | `tailscale.enabled` | `"auto"` (usa se estiver rodando), `true` ou `false` |

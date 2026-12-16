@@ -65,7 +65,14 @@ export function resolveCommand(command: string, env: Record<string, string | und
 }
 
 /** Chaves de API que fariam um CLI cobrar pela API em vez de usar o login da conta. */
-export const API_KEY_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"];
+export const API_KEY_ENV = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "OPENAI_API_KEY",
+  "CODEX_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+];
 /** Variáveis de uma sessão do Claude Code (ou do perfil dele) que não devem vazar para outros CLIs. */
 const FOREIGN_ENV = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR"];
 

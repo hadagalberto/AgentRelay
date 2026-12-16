@@ -25,7 +25,7 @@ export interface AccountConfig {
   defaultModel?: string;
   /**
    * Mantém as chaves de API do ambiente (cobrança por API): ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN
-   * e, para Codex/opencode/Antigravity, também OPENAI_API_KEY/CODEX_API_KEY.
+   * e, para Codex/opencode/Antigravity, também OPENAI_API_KEY/CODEX_API_KEY/GEMINI_API_KEY/GOOGLE_API_KEY.
    * Padrão false: as variáveis são removidas para usar o login do próprio CLI.
    */
   useApiKey?: boolean;
