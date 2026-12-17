@@ -43,12 +43,15 @@ export default function Transcript() {
   const insets = useSafeAreaInsets();
   const focusKey = sessionKey(hostId, `pc:${nativeId}`);
 
-  // Com a tela aberta, pedidos de permissão desta sessão não viram notificação.
+  // Pedidos de permissão desta sessão só deixam de virar notificação quando a tela mostra os cartões
+  // do terminal: vínculo confirmado e na mesma cópia. Antes da resposta do follow, ou com o terminal
+  // em outra cópia, a notificação continua valendo.
+  const showsPcRequests = link.linked && !link.otherCopy;
   useFocusEffect(
     useCallback(() => {
-      setFocused(focusKey);
+      setFocused(showsPcRequests ? focusKey : undefined);
       return () => setFocused(undefined);
-    }, [focusKey, setFocused]),
+    }, [focusKey, showsPcRequests, setFocused]),
   );
 
   useEffect(() => {
@@ -159,7 +162,9 @@ export default function Transcript() {
               ? "PC desconectado, tentando reconectar…"
               : linked
                 ? "Ao vivo e ligada ao terminal do PC"
-                : "Ao vivo: mostrando o que acontece nesta sessão no PC"}
+                : link.otherCopy
+                  ? "Ao vivo, mas o terminal ligado está em outra cópia desta sessão"
+                  : "Ao vivo: mostrando o que acontece nesta sessão no PC"}
           </Text>
         </View>
       )}
@@ -214,21 +219,30 @@ export default function Transcript() {
         </View>
       ) : (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Text style={styles.note}>
-            Para conversar nesta mesma sessão sem pará-la, abra-a no PC com{" "}
-            <Text style={styles.code}>agentrelay claude</Text> (uma que já existe:{" "}
-            <Text style={styles.code}>agentrelay claude -- --resume</Text>). Daqui, dá para continuar numa cópia, e a do PC
-            segue como está, ou assumi-la depois de fechá-la no PC.
-          </Text>
+          {link.otherCopy ? (
+            <Text style={styles.note}>
+              Esta sessão está aberta num terminal do PC, mas numa cópia gravada em outra pasta de perfil. Daqui não dá para
+              conversar com ele nem assumi-la: responda os pedidos dele no PC, ou continue numa cópia.
+            </Text>
+          ) : (
+            <Text style={styles.note}>
+              Para conversar nesta mesma sessão sem pará-la, abra-a no PC com{" "}
+              <Text style={styles.code}>agentrelay claude</Text> (uma que já existe:{" "}
+              <Text style={styles.code}>agentrelay claude -- --resume</Text>). Daqui, dá para continuar numa cópia, e a do PC
+              segue como está, ou assumi-la depois de fechá-la no PC.
+            </Text>
+          )}
           <View style={styles.buttons}>
-            <Button
-              title="Assumir"
-              kind="secondary"
-              onPress={() => resume(false)}
-              loading={resuming === "take"}
-              disabled={!!resuming}
-              style={{ flex: 1 }}
-            />
+            {!link.otherCopy && (
+              <Button
+                title="Assumir"
+                kind="secondary"
+                onPress={() => resume(false)}
+                loading={resuming === "take"}
+                disabled={!!resuming}
+                style={{ flex: 1 }}
+              />
+            )}
             <Button
               title="Continuar numa cópia"
               onPress={() =>

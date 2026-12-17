@@ -92,8 +92,11 @@ export function startServer(cfg: BridgeConfig) {
   interface Client {
     ws: WebSocket;
     subs: Set<string>;
-    /** Transcrições externas acompanhadas ao vivo: "conta:idNativo" -> parar. */
-    follows: Map<string, () => void>;
+    /**
+     * Transcrições externas acompanhadas ao vivo: "conta\nidNativo" -> parar e a pasta de perfil da
+     * cópia que está sendo lida (só Claude).
+     */
+    follows: Map<string, { stop: () => void; profileDir?: string }>;
     /** Pedido de follow mais recente por chave; um unfollow no meio da leitura o invalida. */
     followReqs: Map<string, object>;
     alive: boolean;
@@ -112,19 +115,61 @@ export function startServer(cfg: BridgeConfig) {
   hub.on("event", (sessionId, event) => broadcast({ type: "event", sessionId, event }, (c) => c.subs.has(sessionId)));
   hub.on("permission", (request, session) => broadcast({ type: "permission", request, session }));
   /**
+   * Pasta de perfil da conversa que este app está lendo: a do follow dele (fixa desde que começou)
+   * ou, sem follow, a cópia mais recente.
+   */
+  const readingDir = (c: Client, accountId: string, nativeId: string) =>
+    c.follows.has(`${accountId}\n${nativeId}`)
+      ? c.follows.get(`${accountId}\n${nativeId}`)!.profileDir
+      : hub.transcriptProfileDir(accountId, nativeId);
+
+  /** O terminal ligado grava em outra cópia da sessão que não a lida em `reading`. */
+  const otherCopy = (reading: string | undefined, nativeId: string) => {
+    const linked = links.profileDir(nativeId);
+    return !!reading && !!linked && !sameProfileDir(reading, linked);
+  };
+
+  /**
    * O terminal ligado precisa usar a mesma pasta de perfil da transcrição que o app está lendo.
    * Sem isso, quem lê uma versão da conversa mandaria texto para o terminal de outra.
    */
-  const samePcCopy = (accountId: unknown, nativeId: string) => {
+  const samePcCopy = (c: Client, accountId: unknown, nativeId: string) => {
     if (!accountId) return; // app antigo
-    const reading = hub.transcriptProfileDir(String(accountId), nativeId);
-    const linked = links.profileDir(nativeId);
-    if (reading && linked && !sameProfileDir(reading, linked))
-      throw new Error(`O terminal ligado usa outra pasta de perfil (${linked}) do que a conversa mostrada aqui (${reading}).`);
+    const reading = readingDir(c, String(accountId), nativeId);
+    if (otherCopy(reading, nativeId))
+      throw new Error(
+        `O terminal ligado usa outra pasta de perfil (${links.profileDir(nativeId)}) do que a conversa mostrada aqui (${reading}).`,
+      );
   };
 
-  links.on("change", (nativeId, info) => broadcast({ type: "pc_link", nativeId, ...info }));
-  links.on("permission", (nativeId, request) => broadcast({ type: "pc_permission", nativeId, request }));
+  /**
+   * Vínculo como este app deve ver para a conversa que ele lê: se o terminal ligado grava em outra
+   * cópia, a tela não mostra o vínculo nem os pedidos dele (e oferece continuar numa cópia).
+   */
+  const linkFor = (reading: string | undefined, nativeId: string) => {
+    const info = links.info(nativeId);
+    return info.linked && otherCopy(reading, nativeId) ? { linked: false, permissions: [], otherCopy: true } : info;
+  };
+
+  links.on("change", (nativeId) => {
+    for (const c of clients) {
+      let sent = false;
+      for (const [key, f] of c.follows) {
+        const [accountId, id] = key.split("\n");
+        if (id !== nativeId) continue;
+        send(c, { type: "pc_link", accountId, nativeId, ...linkFor(f.profileDir, nativeId) });
+        sent = true;
+      }
+      // Quem não acompanha a sessão recebe o vínculo cru (apps antigos e listas).
+      if (!sent) send(c, { type: "pc_link", nativeId, ...links.info(nativeId) });
+    }
+  });
+  links.on("permission", (nativeId, request) => {
+    // Conta e pasta vão junto para o toque na notificação abrir a conversa certa.
+    const dir = links.profileDir(nativeId);
+    const accountId = dir ? hub.ownerOf(nativeId, dir) : undefined;
+    broadcast({ type: "pc_permission", nativeId, request, accountId, cwd: links.cwd(nativeId) });
+  });
 
   channelWss.on("connection", (ws) => {
     const ch = links.attach((m) => {
@@ -194,6 +239,9 @@ export function startServer(cfg: BridgeConfig) {
       return info;
     },
     resume: async (c, m) => {
+      // Assumir uma sessão aberta num terminal ligado faria dois processos gravarem nela.
+      if (!m.fork && links.isLinked(String(m.nativeId ?? "")))
+        throw new Error("Esta sessão está aberta no PC (agentrelay claude). Feche-a lá para assumir, ou continue numa cópia.");
       const info = await hub.create(m.accountId, {
         cwd: m.cwd,
         prompt: m.prompt || undefined,
@@ -210,21 +258,22 @@ export function startServer(cfg: BridgeConfig) {
       const accountId = String(m.accountId ?? "");
       const nativeId = String(m.nativeId ?? "");
       const key = `${accountId}\n${nativeId}`;
-      c.follows.get(key)?.();
+      c.follows.get(key)?.stop();
       c.follows.delete(key);
       const req = {};
       c.followReqs.set(key, req);
       let f: Awaited<ReturnType<typeof hub.follow>>;
       try {
-        f = await hub.follow(accountId, nativeId, (events, reset) => {
+        f = await hub.follow(accountId, nativeId, (events, reset, profileDir) => {
           // Ferramenta terminou: um pedido de permissão aberto antes disso já foi respondido no
-          // terminal. A carga inicial (reset) é só histórico e não encerra nada.
-          if (!reset) {
+          // terminal. A carga inicial (reset) é só histórico e não encerra nada. Só vale um resultado
+          // gravado na mesma cópia do terminal ligado: outra cópia não responde pedidos dele.
+          if (!reset && !otherCopy(profileDir, nativeId)) {
             const at = Math.max(...events.map((e) => (e.kind === "tool_result" && e.at) || 0));
             if (at > 0) links.settle(nativeId, at);
           }
           send(c, { type: "follow_event", accountId, nativeId, events, reset });
-        });
+        }, links.profileDir(nativeId));
       } catch (e) {
         if (c.followReqs.get(key) === req) c.followReqs.delete(key);
         throw e;
@@ -235,26 +284,29 @@ export function startServer(cfg: BridgeConfig) {
         f.stop(); // o app desconectou, desistiu ou pediu de novo enquanto o arquivo era lido
         return { events: [] };
       }
-      c.follows.set(key, f.stop);
-      return { events: f.events, link: links.info(nativeId) };
+      c.follows.set(key, { stop: f.stop, profileDir: f.profileDir });
+      return { events: f.events, link: linkFor(f.profileDir, nativeId) };
     },
     unfollow: (c, m) => {
       const key = `${m.accountId}\n${m.nativeId}`;
       c.followReqs.delete(key);
-      c.follows.get(key)?.();
+      c.follows.get(key)?.stop();
       c.follows.delete(key);
       return true;
     },
     // Sessão aberta no PC com `agentrelay claude`: conversa sem parar o terminal.
-    pc_link: (_c, m) => links.info(String(m.nativeId ?? "")),
-    pc_send: (_c, m) => {
+    pc_link: (c, m) => {
       const nativeId = String(m.nativeId ?? "");
-      samePcCopy(m.accountId, nativeId);
+      return m.accountId ? linkFor(readingDir(c, String(m.accountId), nativeId), nativeId) : links.info(nativeId);
+    },
+    pc_send: (c, m) => {
+      const nativeId = String(m.nativeId ?? "");
+      samePcCopy(c, m.accountId, nativeId);
       return links.send(nativeId, String(m.text ?? ""), m.linkId ? String(m.linkId) : undefined);
     },
-    pc_permission: (_c, m) => {
+    pc_permission: (c, m) => {
       const nativeId = String(m.nativeId ?? "");
-      samePcCopy(m.accountId, nativeId);
+      samePcCopy(c, m.accountId, nativeId);
       return links.respond(nativeId, String(m.requestId ?? ""), !!m.allow, m.linkId ? String(m.linkId) : undefined);
     },
     subscribe: (c, m) => {
@@ -288,7 +340,7 @@ export function startServer(cfg: BridgeConfig) {
     ws.on("error", () => ws.terminate()); // o "close" em seguida faz a limpeza
     ws.on("close", () => {
       clients.delete(c);
-      for (const stop of c.follows.values()) stop();
+      for (const f of c.follows.values()) f.stop();
       c.follows.clear();
       console.log(`[ws] app desconectado (${clients.size} conectado(s))`);
     });

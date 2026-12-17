@@ -9,10 +9,31 @@ import { reconnectAll, useStore } from "@/lib/store";
 import { loadThemePref, useColors } from "@/lib/theme";
 
 function openFromNotification(resp: Notifications.NotificationResponse | null) {
-  const key = resp?.notification.request.content.data?.key;
+  const data = resp?.notification.request.content.data;
+  const key = data?.key;
   if (typeof key === "string" && key.includes("~")) {
     const [hostId, sessionId] = key.split("~");
     router.push({ pathname: "/session/[hostId]/[sessionId]", params: { hostId, sessionId } });
+    return;
+  }
+  // Pedido de permissão de uma sessão aberta no terminal do PC: abre a conversa dela.
+  const pc = data?.pc as Partial<Record<string, unknown>> | undefined;
+  if (pc && typeof pc === "object" && typeof pc.hostId === "string" && typeof pc.nativeId === "string") {
+    if (typeof pc.accountId === "string" && pc.accountId) {
+      router.push({
+        pathname: "/transcript",
+        params: {
+          hostId: pc.hostId,
+          accountId: pc.accountId,
+          nativeId: pc.nativeId,
+          cwd: typeof pc.cwd === "string" ? pc.cwd : "",
+          title: "",
+        },
+      });
+    } else {
+      // Bridge antigo não diz a conta: a sessão aparece no histórico, marcada como ligada.
+      router.push("/history");
+    }
   }
 }
 
@@ -21,7 +42,8 @@ export default function RootLayout() {
   const colors = useColors();
 
   useEffect(() => {
-    init();
+    // Abrir uma tela pela notificação antes das conexões existirem daria "PC não encontrado".
+    const ready = init().catch(() => undefined);
     loadThemePref();
     setupNotifications().catch(() => undefined);
     initAds();
@@ -33,12 +55,12 @@ export default function RootLayout() {
       }
     });
     const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-      if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) openFromNotification(r);
+      if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) ready.then(() => openFromNotification(r));
     });
     const last = Notifications.getLastNotificationResponse();
     if (last) {
-      openFromNotification(last);
       Notifications.clearLastNotificationResponse();
+      ready.then(() => openFromNotification(last));
     }
     return () => {
       appState.remove();

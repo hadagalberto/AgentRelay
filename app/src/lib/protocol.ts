@@ -86,6 +86,11 @@ export interface PcLink {
   permissions: PermissionRequest[];
   /** Terminal ligado agora; volta nas ações para não irem a outro que abriu a mesma sessão. */
   linkId?: string;
+  /**
+   * O terminal ligado grava em outra cópia desta sessão (outra pasta de perfil) que não a mostrada
+   * aqui: a tela não conversa com ele, mas pode continuar numa cópia.
+   */
+  otherCopy?: boolean;
 }
 
 export interface HelloData {
@@ -111,9 +116,13 @@ export type ServerPush =
   /** `reset`: a transcrição foi recriada no PC e `events` substitui tudo o que veio antes. */
   | { type: "follow_event"; accountId: string; nativeId: string; events: ChatEvent[]; reset?: boolean }
   /** Ligação de uma sessão do PC com o canal mudou (ou a lista de pedidos dela). */
-  | ({ type: "pc_link"; nativeId: string } & PcLink)
-  /** Pedido de permissão novo numa sessão do PC ligada pelo canal. */
-  | { type: "pc_permission"; nativeId: string; request: PermissionRequest };
+  /** `accountId`: só para o follow desta conta (vínculo já ajustado à cópia que ele lê). */
+  | ({ type: "pc_link"; nativeId: string; accountId?: string } & PcLink)
+  /**
+   * Pedido de permissão novo numa sessão do PC ligada pelo canal. `accountId` e `cwd` (bridge novo)
+   * deixam o toque na notificação abrir a conversa.
+   */
+  | { type: "pc_permission"; nativeId: string; request: PermissionRequest; accountId?: string; cwd?: string };
 
 export const PERMISSION_MODES: { mode: PermissionMode; label: string; hint: string }[] = [
   { mode: "default", label: "Perguntar", hint: "Pede aprovação para editar e rodar comandos" },

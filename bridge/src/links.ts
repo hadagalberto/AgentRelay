@@ -139,6 +139,11 @@ export class ChannelLinks extends EventEmitter {
     return this.links.has(nativeId);
   }
 
+  /** Pasta onde o terminal ligado a esta sessão roda. */
+  cwd(nativeId: string) {
+    return this.links.get(nativeId)?.cwd;
+  }
+
   /** Pasta de perfil do terminal ligado a esta sessão. */
   profileDir(nativeId: string) {
     return this.links.get(nativeId)?.profileDir;

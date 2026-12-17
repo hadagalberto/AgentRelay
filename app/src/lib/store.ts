@@ -129,6 +129,11 @@ class HostConnection {
   private subs = new Set<string>();
   /** Sessões externas acompanhadas ao vivo: "conta:idNativo" -> callback da tela. */
   private follows = new Map<string, FollowCallback>();
+  /**
+   * Último vínculo entregue a cada follow, atualizado na hora em que chega (antes do React
+   * renderizar): decide se um pedido do PC já aparece na tela ou precisa virar notificação.
+   */
+  private links = new Map<string, PcLink>();
   private retry = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -177,6 +182,8 @@ class HostConnection {
       for (const p of this.pending.values()) p.reject(new ConnectionError("Conexão perdida"));
       this.pending.clear();
       if (this.ws !== ws) return;
+      // Vínculos da conexão que caiu não valem para a próxima (o terminal pode mudar no meio-tempo).
+      this.links.clear();
       try {
         ws.close();
       } catch {
@@ -210,7 +217,9 @@ class HostConnection {
         }));
         // Reassina as sessões abertas, pedindo só o que chegou desde a desconexão.
         for (const id of this.subs) this.subscribe(id).catch(() => undefined);
-        // Volta a acompanhar as sessões externas; a lista é recarregada inteira.
+        // Volta a acompanhar as sessões externas; a lista é recarregada inteira. O vínculo de antes
+        // não vale até o bridge responder de novo.
+        this.links.clear();
         for (const [key, cb] of this.follows) {
           const [accountId, nativeId] = splitFollowKey(key);
           this.startFollow(accountId, nativeId, cb).catch((e) => this.followFailed(accountId, nativeId, cb, e));
@@ -283,12 +292,28 @@ class HostConnection {
         this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, !!m.reset);
         break;
       case "pc_link":
-        for (const [key, cb] of this.follows)
-          if (splitFollowKey(key)[1] === m.nativeId) cb.onLink?.({ linked: m.linked, permissions: m.permissions, linkId: m.linkId });
+        for (const [key, cb] of this.follows) {
+          const [accountId, nativeId] = splitFollowKey(key);
+          // Bridge novo manda um vínculo por conta acompanhada, já ajustado à cópia que ela lê.
+          if (nativeId !== m.nativeId || (m.accountId !== undefined && m.accountId !== accountId)) continue;
+          const link: PcLink = { linked: m.linked, permissions: m.permissions, linkId: m.linkId, otherCopy: m.otherCopy };
+          // Sem accountId o vínculo é cru (follow ainda sem resposta, ou bridge antigo): não confirma a
+          // cópia, então não serve para calar notificações.
+          if (m.accountId !== undefined) this.links.set(key, link);
+          else this.links.delete(key);
+          cb.onLink?.(link);
+        }
         break;
       case "pc_permission": {
         const key = sessionKey(hostId, `pc:${m.nativeId}`);
-        notifyPcPermission(key, m.request, this.host.name, useStore.getState().focused === key);
+        notifyPcPermission(
+          key,
+          m.request,
+          this.host.name,
+          // Só não avisa se a tela em foco mostra os pedidos deste terminal (vínculo na mesma cópia).
+          useStore.getState().focused === key && this.showsPcRequests(m.nativeId),
+          { hostId, nativeId: m.nativeId, accountId: m.accountId, cwd: m.cwd },
+        );
         break;
       }
       case "permission": {
@@ -374,6 +399,7 @@ class HostConnection {
   }
 
   unfollow(accountId: string, nativeId: string) {
+    this.links.delete(followKey(accountId, nativeId));
     if (!this.follows.delete(followKey(accountId, nativeId))) return;
     this.call("unfollow", { accountId, nativeId }).catch(() => undefined);
   }
@@ -388,7 +414,15 @@ class HostConnection {
     }
     cb.onEvents(res.events, true);
     // Bridge antigo não manda "link": a sessão só pode ser acompanhada.
-    cb.onLink?.(res.link ?? { linked: false, permissions: [] });
+    const link = res.link ?? { linked: false, permissions: [] };
+    this.links.set(followKey(accountId, nativeId), link);
+    cb.onLink?.(link);
+  }
+
+  /** Algum follow desta sessão está mostrando os pedidos do terminal ligado. */
+  private showsPcRequests(nativeId: string) {
+    for (const [key, l] of this.links) if (this.follows.has(key) && splitFollowKey(key)[1] === nativeId && l.linked && !l.otherCopy) return true;
+    return false;
   }
 
   unsubscribe(sessionId: string) {
