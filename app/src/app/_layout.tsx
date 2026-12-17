@@ -42,7 +42,8 @@ export default function RootLayout() {
   const colors = useColors();
 
   useEffect(() => {
-    init();
+    // Abrir uma tela pela notificação antes das conexões existirem daria "PC não encontrado".
+    const ready = init().catch(() => undefined);
     loadThemePref();
     setupNotifications().catch(() => undefined);
     initAds();
@@ -54,12 +55,12 @@ export default function RootLayout() {
       }
     });
     const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-      if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) openFromNotification(r);
+      if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) ready.then(() => openFromNotification(r));
     });
     const last = Notifications.getLastNotificationResponse();
     if (last) {
-      openFromNotification(last);
       Notifications.clearLastNotificationResponse();
+      ready.then(() => openFromNotification(last));
     }
     return () => {
       appState.remove();

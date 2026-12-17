@@ -43,12 +43,14 @@ export default function Transcript() {
   const insets = useSafeAreaInsets();
   const focusKey = sessionKey(hostId, `pc:${nativeId}`);
 
-  // Com a tela aberta, pedidos de permissão desta sessão não viram notificação.
+  // Com a tela aberta, pedidos de permissão desta sessão não viram notificação. Se o terminal ligado
+  // está em outra cópia, a tela não mostra os pedidos dele: aí a notificação continua valendo.
+  const otherCopy = !!link.otherCopy;
   useFocusEffect(
     useCallback(() => {
-      setFocused(focusKey);
+      setFocused(otherCopy ? undefined : focusKey);
       return () => setFocused(undefined);
-    }, [focusKey, setFocused]),
+    }, [focusKey, otherCopy, setFocused]),
   );
 
   useEffect(() => {

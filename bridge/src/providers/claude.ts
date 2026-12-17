@@ -138,8 +138,14 @@ export function importTranscriptAs(fromDir: string, toDir: string, nativeId: str
   mkdirSync(dirname(dest), { recursive: true });
   // "wx": um ID novo nunca deveria existir; se existir, não sobrescreve. Temporário + rename como em importTranscript.
   const tmp = `${dest}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, out, { flag: "wx" });
+  // Só remove o temporário se esta chamada o criou ("wx" falha antes de criar se já existir).
+  const fd = openSync(tmp, "wx");
   try {
+    try {
+      writeFileSync(fd, out);
+    } finally {
+      closeSync(fd);
+    }
     if (existsSync(dest)) throw new Error("Já existe uma sessão com esse ID");
     renameSync(tmp, dest);
   } catch (e) {
