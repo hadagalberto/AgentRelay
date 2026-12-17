@@ -215,7 +215,9 @@ class HostConnection {
         }));
         // Reassina as sessões abertas, pedindo só o que chegou desde a desconexão.
         for (const id of this.subs) this.subscribe(id).catch(() => undefined);
-        // Volta a acompanhar as sessões externas; a lista é recarregada inteira.
+        // Volta a acompanhar as sessões externas; a lista é recarregada inteira. O vínculo de antes
+        // não vale até o bridge responder de novo.
+        this.links.clear();
         for (const [key, cb] of this.follows) {
           const [accountId, nativeId] = splitFollowKey(key);
           this.startFollow(accountId, nativeId, cb).catch((e) => this.followFailed(accountId, nativeId, cb, e));
@@ -293,7 +295,10 @@ class HostConnection {
           // Bridge novo manda um vínculo por conta acompanhada, já ajustado à cópia que ela lê.
           if (nativeId !== m.nativeId || (m.accountId !== undefined && m.accountId !== accountId)) continue;
           const link: PcLink = { linked: m.linked, permissions: m.permissions, linkId: m.linkId, otherCopy: m.otherCopy };
-          this.links.set(key, link);
+          // Sem accountId o vínculo é cru (follow ainda sem resposta, ou bridge antigo): não confirma a
+          // cópia, então não serve para calar notificações.
+          if (m.accountId !== undefined) this.links.set(key, link);
+          else this.links.delete(key);
           cb.onLink?.(link);
         }
         break;
