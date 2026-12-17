@@ -129,6 +129,11 @@ class HostConnection {
   private subs = new Set<string>();
   /** Sessões externas acompanhadas ao vivo: "conta:idNativo" -> callback da tela. */
   private follows = new Map<string, FollowCallback>();
+  /**
+   * Último vínculo entregue a cada follow, atualizado na hora em que chega (antes do React
+   * renderizar): decide se um pedido do PC já aparece na tela ou precisa virar notificação.
+   */
+  private links = new Map<string, PcLink>();
   private retry = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
@@ -287,7 +292,9 @@ class HostConnection {
           const [accountId, nativeId] = splitFollowKey(key);
           // Bridge novo manda um vínculo por conta acompanhada, já ajustado à cópia que ela lê.
           if (nativeId !== m.nativeId || (m.accountId !== undefined && m.accountId !== accountId)) continue;
-          cb.onLink?.({ linked: m.linked, permissions: m.permissions, linkId: m.linkId, otherCopy: m.otherCopy });
+          const link: PcLink = { linked: m.linked, permissions: m.permissions, linkId: m.linkId, otherCopy: m.otherCopy };
+          this.links.set(key, link);
+          cb.onLink?.(link);
         }
         break;
       case "pc_permission": {
@@ -296,7 +303,8 @@ class HostConnection {
           key,
           m.request,
           this.host.name,
-          useStore.getState().focused === key,
+          // Só não avisa se a tela em foco mostra os pedidos deste terminal (vínculo na mesma cópia).
+          useStore.getState().focused === key && this.showsPcRequests(m.nativeId),
           { hostId, nativeId: m.nativeId, accountId: m.accountId, cwd: m.cwd },
         );
         break;
@@ -384,6 +392,7 @@ class HostConnection {
   }
 
   unfollow(accountId: string, nativeId: string) {
+    this.links.delete(followKey(accountId, nativeId));
     if (!this.follows.delete(followKey(accountId, nativeId))) return;
     this.call("unfollow", { accountId, nativeId }).catch(() => undefined);
   }
@@ -398,7 +407,15 @@ class HostConnection {
     }
     cb.onEvents(res.events, true);
     // Bridge antigo não manda "link": a sessão só pode ser acompanhada.
-    cb.onLink?.(res.link ?? { linked: false, permissions: [] });
+    const link = res.link ?? { linked: false, permissions: [] };
+    this.links.set(followKey(accountId, nativeId), link);
+    cb.onLink?.(link);
+  }
+
+  /** Algum follow desta sessão está mostrando os pedidos do terminal ligado. */
+  private showsPcRequests(nativeId: string) {
+    for (const [key, l] of this.links) if (this.follows.has(key) && splitFollowKey(key)[1] === nativeId && l.linked && !l.otherCopy) return true;
+    return false;
   }
 
   unsubscribe(sessionId: string) {
