@@ -238,7 +238,7 @@ export class Hub extends EventEmitter {
    * Acompanha ao vivo, só lendo, uma sessão aberta fora do AgentRelay (CLI ou Desktop).
    * Devolve o que já existe e chama `listener` com os eventos novos até `stop()`.
    */
-  async follow(accountId: string, nativeId: string, listener: FollowListener) {
+  async follow(accountId: string, nativeId: string, listener: FollowListener, preferDir?: string) {
     const a = this.account(accountId);
     const provider = this.provider(a);
     if (!provider.followTranscript) throw new Error(`O provider "${a.provider}" não suporta acompanhar ao vivo`);
@@ -247,7 +247,11 @@ export class Hub extends EventEmitter {
     let f = this.follows.get(key);
     if (!f) {
       // A cópia é escolhida uma vez: as ações do app e a baixa de pedidos usam esta mesma pasta.
-      const target = this.withSessionDir(a, nativeId);
+      // Com um terminal ligado (preferDir), acompanha a cópia dele, se a sessão estiver lá.
+      const target =
+        a.provider === "claude" && preferDir && findTranscriptFile(preferDir, nativeId)
+          ? { ...a, profileDir: preferDir }
+          : this.withSessionDir(a, nativeId);
       const profileDir = a.provider === "claude" ? claudeProfileDir(target) : undefined;
       const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never, profileDir };
       const stamp = (evs: Omit<ChatEvent, "id" | "ts">[], ts: number) => {

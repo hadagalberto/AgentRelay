@@ -239,6 +239,9 @@ export function startServer(cfg: BridgeConfig) {
       return info;
     },
     resume: async (c, m) => {
+      // Assumir uma sessão aberta num terminal ligado faria dois processos gravarem nela.
+      if (!m.fork && links.isLinked(String(m.nativeId ?? "")))
+        throw new Error("Esta sessão está aberta no PC (agentrelay claude). Feche-a lá para assumir, ou continue numa cópia.");
       const info = await hub.create(m.accountId, {
         cwd: m.cwd,
         prompt: m.prompt || undefined,
@@ -270,7 +273,7 @@ export function startServer(cfg: BridgeConfig) {
             if (at > 0) links.settle(nativeId, at);
           }
           send(c, { type: "follow_event", accountId, nativeId, events, reset });
-        });
+        }, links.profileDir(nativeId));
       } catch (e) {
         if (c.followReqs.get(key) === req) c.followReqs.delete(key);
         throw e;

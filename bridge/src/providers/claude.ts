@@ -139,7 +139,8 @@ export function importTranscriptAs(fromDir: string, toDir: string, nativeId: str
   // "wx": um ID novo nunca deveria existir; se existir, não sobrescreve. Temporário + rename como em importTranscript.
   const tmp = `${dest}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   // Só remove o temporário se esta chamada o criou ("wx" falha antes de criar se já existir).
-  const fd = openSync(tmp, "wx");
+  // 0600: a conversa não fica legível por outros usuários do PC (copyFileSync preservaria o modo da origem).
+  const fd = openSync(tmp, "wx", 0o600);
   try {
     try {
       writeFileSync(fd, out);

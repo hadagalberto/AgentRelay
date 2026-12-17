@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -114,5 +114,22 @@ test("follow guarda a pasta da cópia escolhida ao começar e a conta dona de um
   f.stop();
   assert.equal(hub.ownerOf(ID, b), "b");
   assert.equal(hub.ownerOf(ID, join(tmp, "sem-conta")), undefined);
+  hub.shutdown();
+});
+
+test("follow prefere a cópia do terminal ligado e a cópia nova é gravada só para o dono", async () => {
+  const a = join(tmp, "pref-a");
+  const b = join(tmp, "pref-b");
+  writeCopy(a, line("A"), 1_700_000_000);
+  writeCopy(b, line("B"), 1_700_000_500);
+  const { hub } = makeHub([acc("a", a), acc("b", b)]);
+  const f = await hub.follow("a", ID, () => {}, a);
+  assert.equal(f.profileDir, a, "terminal ligado em A: lê A mesmo com B mais nova");
+  f.stop();
+  if (process.platform !== "win32") {
+    const NEW = "99999999-2222-3333-4444-555555555555";
+    importTranscriptAs(b, a, ID, NEW);
+    assert.equal(statSync(findTranscriptFile(a, NEW)!).mode & 0o777, 0o600);
+  }
   hub.shutdown();
 });

@@ -218,21 +218,30 @@ export default function Transcript() {
         </View>
       ) : (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Text style={styles.note}>
-            Para conversar nesta mesma sessão sem pará-la, abra-a no PC com{" "}
-            <Text style={styles.code}>agentrelay claude</Text> (uma que já existe:{" "}
-            <Text style={styles.code}>agentrelay claude -- --resume</Text>). Daqui, dá para continuar numa cópia, e a do PC
-            segue como está, ou assumi-la depois de fechá-la no PC.
-          </Text>
+          {link.otherCopy ? (
+            <Text style={styles.note}>
+              Esta sessão está aberta num terminal do PC, mas numa cópia gravada em outra pasta de perfil. Daqui não dá para
+              conversar com ele nem assumi-la: responda os pedidos dele no PC, ou continue numa cópia.
+            </Text>
+          ) : (
+            <Text style={styles.note}>
+              Para conversar nesta mesma sessão sem pará-la, abra-a no PC com{" "}
+              <Text style={styles.code}>agentrelay claude</Text> (uma que já existe:{" "}
+              <Text style={styles.code}>agentrelay claude -- --resume</Text>). Daqui, dá para continuar numa cópia, e a do PC
+              segue como está, ou assumi-la depois de fechá-la no PC.
+            </Text>
+          )}
           <View style={styles.buttons}>
-            <Button
-              title="Assumir"
-              kind="secondary"
-              onPress={() => resume(false)}
-              loading={resuming === "take"}
-              disabled={!!resuming}
-              style={{ flex: 1 }}
-            />
+            {!link.otherCopy && (
+              <Button
+                title="Assumir"
+                kind="secondary"
+                onPress={() => resume(false)}
+                loading={resuming === "take"}
+                disabled={!!resuming}
+                style={{ flex: 1 }}
+              />
+            )}
             <Button
               title="Continuar numa cópia"
               onPress={() =>
