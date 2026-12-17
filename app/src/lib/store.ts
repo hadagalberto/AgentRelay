@@ -182,6 +182,8 @@ class HostConnection {
       for (const p of this.pending.values()) p.reject(new ConnectionError("Conexão perdida"));
       this.pending.clear();
       if (this.ws !== ws) return;
+      // Vínculos da conexão que caiu não valem para a próxima (o terminal pode mudar no meio-tempo).
+      this.links.clear();
       try {
         ws.close();
       } catch {
