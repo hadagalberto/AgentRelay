@@ -4,7 +4,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_PATH, DATA_DIR, type BridgeConfig } from "./config.js";
 import { OwnerStore, resolveOwner, sameProfileDir } from "./owners.js";
-import { claudeProfileDir, findTranscriptFile, importTranscript } from "./providers/claude.js";
+import { claudeProfileDir, findTranscriptFile, importTranscript, importTranscriptAs, readTranscriptSource } from "./providers/claude.js";
 import type {
   AccountConfig,
   AgentProvider,
@@ -19,7 +19,8 @@ import type {
   TranscriptFollow,
 } from "./types.js";
 
-type FollowListener = (events: ChatEvent[], reset: boolean) => void;
+/** `profileDir`: pasta de perfil da cópia acompanhada (só Claude), fixa desde o começo do follow. */
+type FollowListener = (events: ChatEvent[], reset: boolean, profileDir: string | undefined) => void;
 
 /** Uma transcrição externa sendo acompanhada, compartilhada entre os apps conectados. */
 interface Follow {
@@ -27,6 +28,8 @@ interface Follow {
   events: ChatEvent[];
   listeners: Set<FollowListener>;
   seq: number;
+  /** Pasta de perfil escolhida ao começar (a cópia mais recente naquele momento). Só Claude. */
+  profileDir?: string;
 }
 
 interface LiveSession {
@@ -204,6 +207,22 @@ export class Hub extends EventEmitter {
     return best && !sameProfileDir(best, own) ? { ...a, profileDir: best } : a;
   }
 
+  /**
+   * Conta dona de uma sessão do Claude gravada em `profileDir` (ex.: um terminal ligado pelo canal).
+   * Mesmas regras do histórico; undefined se nenhuma conta usa essa pasta nem reclama a origem.
+   */
+  ownerOf(nativeId: string, profileDir: string): string | undefined {
+    const claude = this.cfg.accounts.filter((a) => a.provider === "claude" && this.providers.has(a.provider));
+    let source: string | undefined;
+    try {
+      const f = findTranscriptFile(profileDir, nativeId);
+      source = f ? readTranscriptSource(f) : undefined;
+    } catch {
+      return undefined;
+    }
+    return resolveOwner(claude, claudeProfileDir, profileDir, nativeId, source, this.owners)?.id;
+  }
+
   /** Pasta de perfil da transcrição que o app lê para esta sessão (só Claude). */
   transcriptProfileDir(accountId: string, nativeId: string): string | undefined {
     const a = this.account(accountId);
@@ -227,7 +246,10 @@ export class Hub extends EventEmitter {
     const key = `${accountId}\n${nativeId}`;
     let f = this.follows.get(key);
     if (!f) {
-      const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never };
+      // A cópia é escolhida uma vez: as ações do app e a baixa de pedidos usam esta mesma pasta.
+      const target = this.withSessionDir(a, nativeId);
+      const profileDir = a.provider === "claude" ? claudeProfileDir(target) : undefined;
+      const created: Follow = { events: [], listeners: new Set(), seq: 0, ready: undefined as never, profileDir };
       const stamp = (evs: Omit<ChatEvent, "id" | "ts">[], ts: number) => {
         const out: ChatEvent[] = [];
         for (const e of evs) out.push({ ...e, id: `f${++created.seq}`, ts } as ChatEvent);
@@ -238,10 +260,10 @@ export class Hub extends EventEmitter {
         return out;
       };
       created.ready = provider
-        .followTranscript(this.withSessionDir(a, nativeId), nativeId, (evs, reset) => {
+        .followTranscript(target, nativeId, (evs, reset) => {
           if (reset) created.events = []; // arquivo recriado: o buffer antigo não vale mais
           const out = stamp(evs, Date.now());
-          for (const l of created.listeners) l(reset ? [...created.events] : out, reset);
+          for (const l of created.listeners) l(reset ? [...created.events] : out, reset, created.profileDir);
         })
         .then((tf) => {
           try {
@@ -262,6 +284,7 @@ export class Hub extends EventEmitter {
     let stopped = false;
     return {
       events: [...cur.events],
+      profileDir: cur.profileDir,
       stop: () => {
         if (stopped) return;
         stopped = true;
@@ -304,12 +327,27 @@ export class Hub extends EventEmitter {
       pending: new Map(),
     };
     this.sessions.set(id, session);
+    /** A cópia foi feita aqui (ID novo), não pelo forkSession do SDK. */
+    let forkedCopy = false;
 
     if (params.resumeNativeId && account.provider === "claude") {
       // Sessão gravada na pasta de outra conta: copia para a pasta desta antes de retomar.
       const from = this.withSessionDir(account, params.resumeNativeId);
-      // Na cópia, a pasta desta conta não é tocada se já tiver a sessão: o PC pode estar usando ela.
-      if (from !== account && !(params.fork && findTranscriptFile(claudeProfileDir(account), params.resumeNativeId))) {
+      if (from !== account && params.fork && findTranscriptFile(claudeProfileDir(account), params.resumeNativeId)) {
+        // Cópia com a versão mais recente em outra pasta, mas esta conta já tem uma versão (que o PC
+        // pode estar usando): grava a mais recente com um ID novo e retoma esse ID, sem tocar na outra.
+        const copyId = randomUUID();
+        try {
+          importTranscriptAs(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId, copyId);
+        } catch (e) {
+          this.sessions.delete(id);
+          throw new Error(`Não consegui copiar a sessão para a pasta da conta "${accountId}": ${(e as Error).message}`);
+        }
+        // Já é uma cópia própria: retoma direto, sem pedir outro fork ao SDK.
+        params = { ...params, resumeNativeId: copyId, fork: false };
+        session.info.nativeId = copyId;
+        forkedCopy = true;
+      } else if (from !== account && !(params.fork && findTranscriptFile(claudeProfileDir(account), params.resumeNativeId))) {
         try {
           importTranscript(claudeProfileDir(from), claudeProfileDir(account), params.resumeNativeId, true);
         } catch (e) {
@@ -325,7 +363,7 @@ export class Hub extends EventEmitter {
       // Fechada enquanto o histórico carregava: não inicia o agente sem sessão para controlá-lo.
       if (this.sessions.get(id) !== session) throw new Error("Sessão encerrada antes de iniciar");
       for (const ev of old) this.push(session, { ...ev, id: "", ts: 0 }, false);
-      const text = params.fork
+      const text = params.fork || forkedCopy
         ? "Cópia da sessão do PC: a original continua aberta lá, sem as mensagens daqui"
         : "Sessão retomada pelo AgentRelay";
       this.push(session, { kind: "system", text } as ChatEvent);

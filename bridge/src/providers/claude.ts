@@ -8,7 +8,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { randomBytes } from "node:crypto";
-import { constants as fsConstants, closeSync, readFileSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { constants as fsConstants, closeSync, readFileSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { JsonlTail } from "./tail.js";
@@ -110,6 +110,42 @@ export function importTranscript(fromDir: string, toDir: string, nativeId: strin
     throw e;
   }
   return true;
+}
+
+/**
+ * Copia a transcrição `nativeId` de `fromDir` para `toDir` com outro ID (`newId`), trocando o
+ * `sessionId` de cada linha. Serve para continuar numa cópia a versão mais recente da sessão
+ * quando a pasta da conta já tem uma versão (talvez aberta no PC), sem sobrescrever essa versão.
+ */
+export function importTranscriptAs(fromDir: string, toDir: string, nativeId: string, newId: string): void {
+  if (!/^[0-9a-zA-Z-]{8,64}$/.test(newId)) throw new Error("ID de sessão inválido");
+  const src = findTranscriptFile(fromDir, nativeId);
+  if (!src) throw new Error("Não achei o arquivo desta sessão no PC");
+  const dest = join(toDir, "projects", basename(dirname(src)), `${newId}.jsonl`);
+  const out = readFileSync(src, "utf8")
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) return line;
+      try {
+        const obj = JSON.parse(line);
+        if (obj && typeof obj === "object" && obj.sessionId === nativeId) return JSON.stringify({ ...obj, sessionId: newId });
+      } catch {
+        /* linha parcial ou estranha: vai como está */
+      }
+      return line;
+    })
+    .join("\n");
+  mkdirSync(dirname(dest), { recursive: true });
+  // "wx": um ID novo nunca deveria existir; se existir, não sobrescreve. Temporário + rename como em importTranscript.
+  const tmp = `${dest}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, out, { flag: "wx" });
+  try {
+    if (existsSync(dest)) throw new Error("Já existe uma sessão com esse ID");
+    renameSync(tmp, dest);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** Converte linhas cruas do .jsonl em eventos, ignorando subagentes e metadados. */

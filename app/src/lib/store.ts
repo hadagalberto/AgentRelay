@@ -283,12 +283,22 @@ class HostConnection {
         this.follows.get(followKey(m.accountId, m.nativeId))?.onEvents(m.events, !!m.reset);
         break;
       case "pc_link":
-        for (const [key, cb] of this.follows)
-          if (splitFollowKey(key)[1] === m.nativeId) cb.onLink?.({ linked: m.linked, permissions: m.permissions, linkId: m.linkId });
+        for (const [key, cb] of this.follows) {
+          const [accountId, nativeId] = splitFollowKey(key);
+          // Bridge novo manda um vínculo por conta acompanhada, já ajustado à cópia que ela lê.
+          if (nativeId !== m.nativeId || (m.accountId !== undefined && m.accountId !== accountId)) continue;
+          cb.onLink?.({ linked: m.linked, permissions: m.permissions, linkId: m.linkId, otherCopy: m.otherCopy });
+        }
         break;
       case "pc_permission": {
         const key = sessionKey(hostId, `pc:${m.nativeId}`);
-        notifyPcPermission(key, m.request, this.host.name, useStore.getState().focused === key);
+        notifyPcPermission(
+          key,
+          m.request,
+          this.host.name,
+          useStore.getState().focused === key,
+          { hostId, nativeId: m.nativeId, accountId: m.accountId, cwd: m.cwd },
+        );
         break;
       }
       case "permission": {

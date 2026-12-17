@@ -159,7 +159,9 @@ export default function Transcript() {
               ? "PC desconectado, tentando reconectar…"
               : linked
                 ? "Ao vivo e ligada ao terminal do PC"
-                : "Ao vivo: mostrando o que acontece nesta sessão no PC"}
+                : link.otherCopy
+                  ? "Ao vivo, mas o terminal ligado está em outra cópia desta sessão"
+                  : "Ao vivo: mostrando o que acontece nesta sessão no PC"}
           </Text>
         </View>
       )}

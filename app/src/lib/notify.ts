@@ -55,18 +55,27 @@ export function notifyPermission(
   }).catch(() => undefined);
 }
 
+/** O que o toque numa notificação de sessão do PC precisa para abrir a conversa. */
+export interface PcTarget {
+  hostId: string;
+  nativeId: string;
+  /** Conta dona da sessão; bridge antigo não manda, e o toque abre o histórico. */
+  accountId?: string;
+  cwd?: string;
+}
+
 /**
  * Pedido de permissão numa sessão aberta no terminal do PC com `agentrelay claude`.
- * `key` só serve para não avisar quando a tela dessa sessão está aberta: a notificação não
- * leva `data.key`, porque a sessão do PC não tem tela de sessão do app para abrir.
+ * `key` só serve para não avisar quando a tela dessa sessão está aberta. O toque abre a conversa
+ * (tela da transcrição) com os dados de `target`.
  */
-export function notifyPcPermission(key: string, req: PermissionRequest, hostName: string, visible: boolean) {
+export function notifyPcPermission(key: string, req: PermissionRequest, hostName: string, visible: boolean, target: PcTarget) {
   if (!ready || (visible && AppState.currentState === "active")) return;
   Notifications.scheduleNotificationAsync({
     content: {
       title: `🔐 ${hostName} · sessão no terminal`,
       body: `Quer usar ${req.toolName}: ${req.summary}`,
-      data: { pc: key },
+      data: { pc: { ...target } },
       ...(Platform.OS === "android" ? { channelId: "permissions" } : {}),
     },
     trigger: null,
