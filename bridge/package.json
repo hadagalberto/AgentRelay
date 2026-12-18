@@ -1,6 +1,6 @@
 {
   "name": "@hadagalberto.junior/agentrelay",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Controle pelo celular sessões do Claude Code, Codex, opencode e Antigravity de várias contas ao mesmo tempo",
   "scripts": {
     "dev": "tsx src/cli.ts",
