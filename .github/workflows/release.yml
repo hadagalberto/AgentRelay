@@ -247,10 +247,50 @@ jobs:
           # Dá tempo para uma aprovação do environment ou para refazer só o job "sign".
           retention-days: 7
 
+  smoke:
+    # Abre o APK de release num emulador e falha se o app fechar sozinho. O R8 do template do Expo
+    # removeu o WorkDatabase_Impl do WorkManager no 0.2.0 e o app fechava na tela de abertura
+    # (rejeição do Google Play). Nenhum APK é assinado com a chave oficial sem passar por aqui.
+    needs: [version, android]
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.version.outputs.mode == 'full' && 'android-unsigned' || 'apk' }}
+          path: apk
+
+      - name: Habilitar KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          # O runner executa cada linha do script em separado: tudo fica numa linha só.
+          script: |
+            bash -c 'set -eu; APK=$(ls apk/*.apk | head -1); adb install -r "$APK"; adb logcat -c; adb shell am start -W -n com.hadagalberto.agentrelay/.MainActivity; sleep 30; adb shell screencap -p /sdcard/smoke.png; adb pull /sdcard/smoke.png smoke.png; adb logcat -d > logcat.txt; adb logcat -d -b crash > crash.txt; if grep -q "Process: com.hadagalberto.agentrelay," crash.txt logcat.txt || [ -z "$(adb shell pidof com.hadagalberto.agentrelay | tr -d "[:space:]")" ]; then echo "::error::O app fechou ao abrir."; grep -B1 -A40 "Process: com.hadagalberto.agentrelay," crash.txt | head -80; exit 1; fi; echo "App aberto e rodando."'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-android
+          path: |
+            smoke.png
+            logcat.txt
+            crash.txt
+          if-no-files-found: ignore
+
   sign:
     # Único job com a keystore: environment "release" (só main e tags v*), só em release completo.
-    needs: [version, android, reserve-tag]
-    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.reserve-tag.result != 'failure' }}
+    needs: [version, android, smoke, reserve-tag]
+    if: ${{ !cancelled() && needs.version.outputs.mode == 'full' && needs.android.result == 'success' && needs.smoke.result == 'success' && needs.reserve-tag.result != 'failure' }}
     runs-on: ubuntu-latest
     environment: release
     outputs:
