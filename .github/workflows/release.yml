@@ -256,6 +256,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.version.outputs.mode == 'full' && 'android-unsigned' || 'apk' }}
@@ -273,9 +277,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          # O runner executa cada linha do script em separado: tudo fica numa linha só.
-          script: |
-            bash -c 'set -eu; APK=$(ls apk/*.apk | head -1); adb install -r "$APK"; adb logcat -c; adb shell am start -W -n com.hadagalberto.agentrelay/.MainActivity; sleep 30; adb shell screencap -p /sdcard/smoke.png; adb pull /sdcard/smoke.png smoke.png; adb logcat -d > logcat.txt; adb logcat -d -b crash > crash.txt; if grep -q "Process: com.hadagalberto.agentrelay," crash.txt logcat.txt || [ -z "$(adb shell pidof com.hadagalberto.agentrelay | tr -d "[:space:]")" ]; then echo "::error::O app fechou ao abrir."; grep -B1 -A40 "Process: com.hadagalberto.agentrelay," crash.txt | head -80; exit 1; fi; echo "App aberto e rodando."'
+          script: bash scripts/smoke-android.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
